@@ -2,7 +2,7 @@
 <html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dispečink PČR MSK</title><link rel="icon" href="assets/icon.svg">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="assets/css/pcr.css?v=1"></head><body>
+<link rel="stylesheet" href="assets/css/pcr.css?v=3"></head><body>
 <header>
  <div class="brand">🚓 <b data-i="title">Dispečink PČR MSK</b><span data-i="subtitle">Operační středisko Policie ČR · Moravskoslezský kraj</span></div>
  <div class="headinfo" id="headInfo"></div>
@@ -67,5 +67,5 @@
 </main>
 <div id="modal" class="hidden"><div class="card"><div id="modalBody"></div><button id="modalClose" class="primary">OK</button></div></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="assets/js/pcr.js?v=1"></script>
+<script src="assets/js/pcr.js?v=5"></script>
 </body></html>

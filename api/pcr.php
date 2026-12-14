@@ -312,13 +312,12 @@ if ($action==='register') {
     if (!preg_match('/^[\p{L}0-9_.-]{3,40}$/u',$nick) || !filter_var($email,FILTER_VALIDATE_EMAIL) || strlen($pass)<8)
         out(['ok'=>false,'error'=>'invalid_input'],422);
     $hash=password_hash($pass, defined('PASSWORD_ARGON2ID')?PASSWORD_ARGON2ID:PASSWORD_BCRYPT);
-    $code=str_pad((string)mt_rand(0,999999),6,'0',STR_PAD_LEFT);
     try {
-        $pdo->prepare('INSERT INTO pcr_users(nick,email,pass_hash,verify_code_hash,verify_expires) VALUES(?,?,?,?,DATE_ADD(NOW(),INTERVAL 30 MINUTE))')
-            ->execute([$nick,$email,$hash,hash('sha256',$code)]);
+        $pdo->prepare('INSERT INTO pcr_users(nick,email,pass_hash,verified) VALUES(?,?,?,1)')
+            ->execute([$nick,$email,$hash]);
     } catch (PDOException $e) { out(['ok'=>false,'error'=>'nick_or_email_taken'],409); }
-    $sent=sendMailCode($email,$code);
-    out(['ok'=>true,'mail_sent'=>$sent,'hint'=>$sent?null:'SMTP není nastavené, kód je v logu serveru (self-host).']);
+    session_regenerate_id(true); $_SESSION['uid']=(int)$pdo->lastInsertId(); $_SESSION['csrf']=bin2hex(random_bytes(16));
+    out(['ok'=>true,'csrf'=>csrf(),'nick'=>$nick]);
 }
 if ($action==='verify') {
     checkCsrf($b); rate($pdo,'verify',10,30);
@@ -344,7 +343,6 @@ if ($action==='login') {
     $login=trim((string)($b['login']??'')); $pass=(string)($b['password']??'');
     $s=$pdo->prepare('SELECT * FROM pcr_users WHERE nick=? OR email=?'); $s->execute([$login,$login]); $u=$s->fetch();
     if (!$u || !password_verify($pass,$u['pass_hash'])) out(['ok'=>false,'error'=>'bad_login'],401);
-    if (!$u['verified']) out(['ok'=>false,'error'=>'not_verified','email'=>$u['email']],403);
     session_regenerate_id(true); $_SESSION['uid']=(int)$u['id']; $_SESSION['csrf']=bin2hex(random_bytes(16));
     out(['ok'=>true,'csrf'=>csrf(),'nick'=>$u['nick']]);
 }

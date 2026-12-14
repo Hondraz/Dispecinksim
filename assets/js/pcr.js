@@ -22,7 +22,7 @@ dispatch:'Dispatch',check:'Check (lustration)',search:'Declare search',transfer:
 endShift:'End shift',leave:'Leave shift',score:'Score',resolved:'Resolved',invite:'Invite',speed:'Speed',
 tutorial:'<h2>How to play</h2><ol><li>Click an incoming call and accept it.</li><li>Dispatch a free patrol from the detail. OOP patrols otherwise patrol their area.</li><li>When a patrol asks for a check, click Check. For hit-and-run, copy the plate from the witness image.</li><li>After a positive check you can declare a search – the target moves on the map and witnesses may spot it.</li><li>There is only one SWAT team in the region; dog handlers and detectives are shared. Request ambulance/fire by button, they depart from real bases.</li><li>In multiplayer everyone owns a district and incidents can be transferred. End the shift anytime for a report.</li></ol>'}};
 let lang=localStorage.getItem('pcr-lang')||((navigator.language||'cs').startsWith('cs')||(navigator.language||'').startsWith('sk')?'cs':'en');
-let csrf='',user=null,shiftId=null,state=null,selIncident=null,map=null,markers=[],lastRadio=0,lastCall=0,sound=localStorage.getItem('pcr-sound')!=='0';
+let csrf='',user=null,shiftId=null,state=null,selIncident=null,map=null,mapReady=false,lastRadio=0,lastCall=0,sound=localStorage.getItem('pcr-sound')!=='0';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function t(k){return I[lang][k]||k}
@@ -45,11 +45,9 @@ $$('.tabs button').forEach(b=>b.onclick=()=>{$$('.tabs button').forEach(x=>x.cla
  $('#loginForm').classList.toggle('hidden',b.dataset.tab!=='login');$('#registerForm').classList.toggle('hidden',b.dataset.tab!=='register');$('#verifyForm').classList.add('hidden')});
 function formData(f){return Object.fromEntries(new FormData(f).entries())}
 $('#loginForm').onsubmit=async e=>{e.preventDefault();const j=await api('login',formData(e.target));
- if(j.ok)boot();else if(j.error==='not_verified'){$('#verifyForm').classList.remove('hidden');$('#verifyForm').email.value=j.email;$('#authMsg').textContent=t('verifyInfo')}
- else $('#authMsg').textContent='❌ '+j.error};
+ if(j.ok)boot();else $('#authMsg').textContent='❌ '+j.error};
 $('#registerForm').onsubmit=async e=>{e.preventDefault();const d=formData(e.target);const j=await api('register',d);
- if(j.ok){$('#registerForm').classList.add('hidden');$('#verifyForm').classList.remove('hidden');$('#verifyForm').email.value=d.email;
-  $('#authMsg').textContent=j.hint||t('verifyInfo')}else $('#authMsg').textContent='❌ '+j.error};
+ if(j.ok)boot();else $('#authMsg').textContent='❌ '+j.error};
 $('#verifyForm').onsubmit=async e=>{e.preventDefault();const j=await api('verify',formData(e.target));
  if(j.ok)boot();else $('#authMsg').textContent='❌ '+j.error};
 $('#resendBtn').onclick=async()=>{await api('resend',{email:$('#verifyForm').email.value});$('#authMsg').textContent='📧'};
@@ -80,17 +78,68 @@ window.enterShift=id=>{shiftId=id;$('#lobbyView').classList.add('hidden');$('#ga
  initMap();poll();if(!localStorage.getItem('pcr-tutorial')){localStorage.setItem('pcr-tutorial','1');showModal(t('tutorial'))}};
 const unitColors={oop:'#38bdf8',dopravka:'#facc15',poradkova:'#a78bfa',zasahovka:'#ef4444',psovod:'#34d399',kriminaliste:'#f472b6',zzs:'#fde047',hzs:'#fb923c'};
 const unitNames={oop:'OOP hlídka',dopravka:'Dopravka',poradkova:'Pořádková',zasahovka:'Zásahovka',psovod:'Psovod',kriminaliste:'Kriminalisté',zzs:'ZZS',hzs:'HZS'};
+const prioColors=['','#ef4444','#f97316','#eab308','#38bdf8'];
 function initMap(){if(map||typeof maplibregl==='undefined')return;
- map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/dark',center:[18.05,49.83],zoom:8.6,pitch:52,bearing:-12,maxPitch:75});
+ map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/dark',center:[18.05,49.83],zoom:8.6,pitch:0,bearing:0,maxPitch:60,maxBounds:[[16.7,49.2],[19.2,50.4]]});
  map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
- map.on('load',()=>{try{map.addSource('terrain-dem',{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:15});
-  map.setTerrain({source:'terrain-dem',exaggeration:1.25});
-  map.addLayer({id:'hillshade',type:'hillshade',source:'terrain-dem',paint:{'hillshade-exaggeration':.35}});}catch(e){}
-  try{const layers=map.getStyle().layers||[];const label=layers.find(l=>l.type==='symbol')?.id;
-   const bl=layers.find(l=>l['source-layer']==='building'&&l.source);
+ map.on('load',()=>{
+  const layers=map.getStyle().layers||[];const label=layers.find(l=>l.type==='symbol')?.id;
+  try{map.addSource('terrain-dem',{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:15});
+   map.addLayer({id:'hillshade',type:'hillshade',source:'terrain-dem',paint:{'hillshade-exaggeration':.25}},label);}catch(e){}
+  try{const bl=layers.find(l=>l['source-layer']==='building'&&l.source);
    if(bl)map.addLayer({id:'buildings-3d',type:'fill-extrusion',source:bl.source,'source-layer':'building',minzoom:13,
     paint:{'fill-extrusion-color':'#33507c','fill-extrusion-height':['coalesce',['get','render_height'],10],'fill-extrusion-opacity':.9}},label);}catch(e){}
-  renderMap();});}
+  // Jednotky a události jako GeoJSON vrstvy (GPU), ne DOM markery:
+  // při pollu se jen aktualizují data, nic se nemaže ani znovu nevytváří,
+  // takže značky při zoomu neblikají ani neposkakují.
+  const empty={type:'FeatureCollection',features:[]};
+  map.addSource('units',{type:'geojson',data:empty});
+  map.addSource('incidents',{type:'geojson',data:empty});
+  map.addSource('targets',{type:'geojson',data:empty});
+  const unitColor=['match',['get','type'],...Object.entries(unitColors).flat(),'#ffffff'];
+  const prioColor=['match',['get','priority'],1,prioColors[1],2,prioColors[2],3,prioColors[3],4,prioColors[4],'#666666'];
+  map.addLayer({id:'incidents-halo',type:'circle',source:'incidents',paint:{
+   'circle-radius':16,'circle-color':prioColor,'circle-opacity':.3,'circle-stroke-width':0}});
+  map.addLayer({id:'units-circle',type:'circle',source:'units',paint:{
+   'circle-radius':['interpolate',['linear'],['zoom'],8,5,12,8,15,10],
+   'circle-color':unitColor,'circle-stroke-color':'#ffffff','circle-stroke-width':2}});
+  map.addLayer({id:'units-label',type:'symbol',source:'units',layout:{
+   'text-field':['get','short'],'text-font':['Noto Sans Regular'],'text-size':10,
+   'text-anchor':'left','text-offset':[0.9,0],'text-allow-overlap':true,'text-optional':true},
+   paint:{'text-color':'#dbeafe','text-halo-color':'rgba(8,15,30,.9)','text-halo-width':1.5}});
+  map.addLayer({id:'incidents-circle',type:'circle',source:'incidents',paint:{
+   'circle-radius':11,'circle-color':prioColor,'circle-stroke-color':'#ffffff','circle-stroke-width':2}});
+  map.addLayer({id:'incidents-label',type:'symbol',source:'incidents',layout:{
+   'text-field':['to-string',['get','priority']],'text-font':['Noto Sans Regular'],'text-size':12,
+   'text-anchor':'center','text-allow-overlap':true,'text-ignore-placement':true},
+   paint:{'text-color':'#ffffff'}});
+  map.addLayer({id:'targets-circle',type:'circle',source:'targets',paint:{
+   'circle-radius':11,'circle-color':'#111827','circle-stroke-color':'#facc15','circle-stroke-width':2}});
+  map.addLayer({id:'targets-label',type:'symbol',source:'targets',layout:{
+   'text-field':'?','text-font':['Noto Sans Regular'],'text-size':12,
+   'text-anchor':'center','text-allow-overlap':true,'text-ignore-placement':true},
+   paint:{'text-color':'#facc15'}});
+  const popup=new maplibregl.Popup({offset:14,closeButton:true});
+  map.on('click','units-circle',e=>{const p=e.features[0].properties;
+   popup.setLngLat(e.features[0].geometry.coordinates)
+    .setHTML(`<b>${esc(p.callsign)}</b><br>${esc(unitNames[p.type]||p.type)}<br>${esc(p.status)}`).addTo(map);});
+  const pickIncident=e=>{const f=e.features[0],p=f.properties;
+   popup.setLngLat(f.geometry.coordinates)
+    .setHTML(`<b>#${p.id} ${esc(p.title)}</b><br>${esc(p.city)}`).addTo(map);
+   selectIncident(+p.id);};
+  map.on('click','incidents-circle',pickIncident);
+  map.on('click','targets-circle',pickIncident);
+  ['units-circle','incidents-circle','targets-circle'].forEach(l=>{
+   map.on('mouseenter',l,()=>map.getCanvas().style.cursor='pointer');
+   map.on('mouseleave',l,()=>map.getCanvas().style.cursor='');});
+  mapReady=true;renderMap();
+  // Pulzování událostí přes halo vrstvu, bez DOM a bez překreslování markerů.
+  const pulse=ts=>{if(map&&map.getLayer('incidents-halo')){
+    const f=(ts%1400)/1400;
+    map.setPaintProperty('incidents-halo','circle-radius',12+f*16);
+    map.setPaintProperty('incidents-halo','circle-opacity',.35*(1-f));}
+   requestAnimationFrame(pulse);};
+  requestAnimationFrame(pulse);});}
 function fmtTime(gm){const h=Math.floor(gm/60)%24,m=Math.floor(gm%60);return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')}
 async function poll(){if(!shiftId)return;const j=await api('state&shift_id='+shiftId,{},'GET');
  if(j.ok){const prevRadio=lastRadio,prevCall=lastCall;state=j;
@@ -130,7 +179,7 @@ window.endShift=async()=>{if(!confirm(t('endShift')+'?'))return;const j=await ap
  shiftId=null;const m=await api('me',{},'GET');user=m.user;showLobby();};
 window.selectIncident=id=>{selIncident=id;render();
  const i=(state.incidents||[]).find(x=>x.id==id);
- if(i&&map)map.flyTo({center:[+i.lng,+i.lat],zoom:11.5,pitch:55,duration:900});};
+ if(i&&map)map.flyTo({center:[+i.lng,+i.lat],zoom:11.5,pitch:35,duration:900});};
 function carSvg(i){const colors={'modré':'#2563eb','červené':'#dc2626','černé':'#111827','stříbrné':'#9ca3af','bílé':'#f8fafc'};
  const c=colors[i.car_color]||'#2563eb';
  return `<div class="carbox"><svg width="260" height="110" viewBox="0 0 260 110">
@@ -169,17 +218,14 @@ window.doCheck=async id=>{const j=await api('check',{shift_id:shiftId,incident_i
 window.media=async(id,v)=>{await api('media',{shift_id:shiftId,incident_id:id,statement:v});pollOnce()};
 window.transfer=async id=>{await api('transfer',{shift_id:shiftId,incident_id:id,to_user_id:+$('#transferSel').value});pollOnce()};
 $('#chatForm').onsubmit=async e=>{e.preventDefault();await api('chat',{shift_id:shiftId,message:e.target.message.value});e.target.reset();pollOnce()};
-function renderMap(){if(!map||!state)return;markers.forEach(m=>m.remove());markers=[];
- (state.units||[]).forEach(u=>{const el=document.createElement('div');el.className='unit-marker';
-  el.style.background=unitColors[u.type]||'#fff';el.title=u.callsign;
-  el.innerHTML=`<span>${esc(u.callsign.split(' ').slice(0,2).join(' '))}</span>`;
-  markers.push(new maplibregl.Marker({element:el}).setLngLat([+u.lng,+u.lat])
-   .setPopup(new maplibregl.Popup({offset:14}).setHTML(`<b>${esc(u.callsign)}</b><br>${unitNames[u.type]||u.type}<br>${esc(u.status)}`)).addTo(map));});
- (state.incidents||[]).forEach(i=>{const el=document.createElement('div');el.className='inc-marker';
-  el.style.background=['','#ef4444','#f97316','#eab308','#38bdf8'][i.priority]||'#666';el.textContent=i.priority;
-  el.onclick=()=>selectIncident(i.id);
-  markers.push(new maplibregl.Marker({element:el}).setLngLat([+i.lng,+i.lat])
-   .setPopup(new maplibregl.Popup({offset:14}).setHTML(`<b>#${i.id} ${esc(i.title)}</b><br>${esc(i.city)}`)).addTo(map));
-  if(i.search_active==1&&i.target_lat){const tEl=document.createElement('div');tEl.className='inc-marker';tEl.style.background='#111827';tEl.textContent='🔎';
-   markers.push(new maplibregl.Marker({element:tEl}).setLngLat([+i.target_lng,+i.target_lat]).addTo(map));}});}
+function renderMap(){if(!map||!mapReady||!state)return;
+ const pt=(lng,lat,properties)=>({type:'Feature',geometry:{type:'Point',coordinates:[+lng,+lat]},properties});
+ map.getSource('units').setData({type:'FeatureCollection',features:(state.units||[]).map(u=>
+  pt(u.lng,u.lat,{id:+u.id,type:u.type,callsign:u.callsign,status:u.status,
+   short:u.callsign.split(' ').slice(0,2).join(' ')}))});
+ map.getSource('incidents').setData({type:'FeatureCollection',features:(state.incidents||[]).map(i=>
+  pt(i.lng,i.lat,{id:+i.id,title:i.title,city:i.city,priority:+i.priority}))});
+ map.getSource('targets').setData({type:'FeatureCollection',features:(state.incidents||[])
+  .filter(i=>i.search_active==1&&i.target_lat)
+  .map(i=>pt(i.target_lng,i.target_lat,{id:+i.id,title:i.title,city:i.city,priority:+i.priority}))});}
 $('#soundBtn').textContent=sound?'🔊':'🔇';applyLang();boot();
