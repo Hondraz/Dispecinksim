@@ -1,0 +1,560 @@
+/* CRITICAL LIVE FIX CSS */
+
+/* akční tlačítka v tabulkách – viditelná a klikací */
+.data-table button,
+.data-table button.ok,
+.data-table button[data-open-call],
+.data-table button[data-open-unit-modal],
+.data-table button[data-case-detail-button],
+.data-table button[data-case-transport],
+.data-table button[data-finish-case],
+.data-table button[data-send-unit],
+.modal button.ok,
+.unit-choice button {
+    border: 1px solid rgba(0,0,0,.35) !important;
+    border-radius: 7px !important;
+    padding: 6px 10px !important;
+    min-width: 86px;
+    color: #ffffff !important;
+    font-weight: 800 !important;
+    text-shadow: 0 1px 1px rgba(0,0,0,.45);
+    background: linear-gradient(135deg, #0f766e, #22d3ee 52%, #2563eb) !important;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 3px 8px rgba(0,0,0,.20);
+    cursor: pointer !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+}
+
+.data-table button:hover,
+.modal button.ok:hover,
+.unit-choice button:hover {
+    filter: brightness(1.1);
+    transform: translateY(-1px);
+}
+
+button.red,
+.red-btn,
+button[data-finish-case] {
+    background: linear-gradient(135deg, #9f1239, #ff4164 52%, #be123c) !important;
+}
+
+.incoming-row td {
+    background: #ffe8e8 !important;
+    color: #111827 !important;
+}
+
+/* modály vytvářené app.js */
+.modal {
+    position: fixed;
+    inset: 0;
+    z-index: 10050;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,.55);
+}
+
+.modal.show {
+    display: flex !important;
+}
+
+.modal .box {
+    width: 760px;
+    max-width: calc(100vw - 48px);
+    max-height: calc(100vh - 48px);
+    overflow: auto;
+    background: #e7edf4;
+    color: #111827;
+    border: 1px solid #5d6c7b;
+    border-radius: 12px;
+    box-shadow: 0 18px 48px rgba(0,0,0,.45);
+}
+
+.modal .box.large {
+    width: 980px;
+}
+
+.modal .box h2 {
+    margin: 0;
+    padding: 10px 12px;
+    background: linear-gradient(#f8f9fb, #c9d3df);
+    border-bottom: 1px solid #7f8ea0;
+    font-size: 16px;
+}
+
+.modal .box h3 {
+    margin: 14px 12px 6px;
+}
+
+.modal .box label,
+.modal .box p,
+.modal .box table,
+.modal .box .calltext,
+.modal .box input,
+.modal .box select,
+.modal .box textarea,
+.modal .box button {
+    margin-left: 12px;
+    margin-right: 12px;
+}
+
+.modal .box label {
+    display: block;
+    margin-top: 8px;
+    font-weight: bold;
+}
+
+.modal .box input,
+.modal .box select,
+.modal .box textarea {
+    width: calc(100% - 24px);
+    border: 1px solid #8996a5;
+    border-radius: 5px;
+    padding: 7px;
+    margin-top: 3px;
+    color: #111;
+    background: #fff;
+}
+
+.modal .box textarea {
+    min-height: 76px;
+}
+
+.calltext,
+.call-text {
+    background: #fff8d8;
+    border: 1px solid #c9a04a;
+    border-radius: 7px;
+    padding: 9px;
+    margin-top: 12px;
+    margin-bottom: 8px;
+    font-size: 13px;
+    line-height: 1.35;
+}
+
+.unit-choice {
+    width: calc(100% - 24px);
+    border-collapse: collapse;
+    margin: 8px 12px 12px;
+}
+
+.unit-choice th,
+.unit-choice td {
+    border: 1px solid #b7c0cb;
+    padding: 6px;
+    background: #f5f7fa;
+}
+
+.unit-choice tr:hover td {
+    background: #fff4bf;
+}
+
+/* bezpečná tlačítka */
+.safe-toolbar .btn,
+.safe-mini,
+.btn.violet,
+.btn.cyan,
+.btn.ghost {
+    border-radius: 9px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 6px 14px rgba(0,0,0,.22);
+    transition: transform .12s ease, filter .12s ease;
+}
+
+.safe-toolbar .btn:hover,
+.safe-mini:hover,
+.btn.violet:hover,
+.btn.cyan:hover,
+.btn.ghost:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.08);
+}
+
+.btn.violet {
+    background: linear-gradient(135deg, #5b21b6, #9b5cff 52%, #2563eb);
+}
+
+.btn.cyan,
+.safe-mini {
+    background: linear-gradient(135deg, #0f766e, #22d3ee 52%, #2563eb);
+    color: #f8fbff;
+}
+
+.btn.ghost {
+    background: linear-gradient(135deg, #243449, #42526a);
+}
+
+.safe-mini {
+    border: 1px solid rgba(255,255,255,.18);
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+/* odlepená mapa */
+body.safe-map-detached .layout {
+    grid-template-columns: 1fr !important;
+    grid-template-rows: minmax(480px, 68vh) minmax(260px, 32vh) !important;
+    gap: 8px !important;
+    overflow: hidden !important;
+}
+
+body.safe-map-detached .left-panel {
+    min-height: 0 !important;
+    grid-template-rows: minmax(115px, .55fr) minmax(280px, 1.65fr) minmax(130px, .62fr) !important;
+    overflow: hidden !important;
+}
+
+body.safe-map-detached .right-panel {
+    min-height: 0 !important;
+    display: grid !important;
+    grid-template-columns: 260px minmax(0, 1fr) !important;
+    grid-template-rows: 1fr !important;
+    gap: 8px !important;
+    overflow: hidden !important;
+}
+
+body.safe-map-detached .map-panel {
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: hidden !important;
+}
+
+body.safe-map-detached #map {
+    display: none !important;
+}
+
+body.safe-map-detached .safe-map-placeholder {
+    height: calc(100% - 31px) !important;
+    min-height: 0 !important;
+}
+
+body.safe-map-detached .bottom-grid {
+    min-height: 0 !important;
+    height: 100% !important;
+    display: grid !important;
+    grid-template-columns: minmax(520px, 1.25fr) minmax(260px, .55fr) minmax(520px, 1.2fr) !important;
+    gap: 8px !important;
+    overflow: hidden !important;
+}
+
+body.safe-map-detached .bottom-grid > .panel {
+    min-height: 0 !important;
+    height: 100% !important;
+    overflow: hidden !important;
+}
+
+body.safe-map-detached .bottom-grid .table-wrap,
+body.safe-map-detached .bottom-grid .players-box,
+body.safe-map-detached .bottom-grid .event-log {
+    min-height: 0 !important;
+    height: 100% !important;
+    overflow: auto !important;
+}
+
+.safe-map-placeholder {
+    flex: 1 1 auto;
+    min-height: 120px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background:
+        radial-gradient(circle at center, rgba(35, 214, 255, .14), transparent 42%),
+        linear-gradient(135deg, #101b2d, #08111f);
+    color: #e5eefb;
+}
+
+.safe-map-card {
+    text-align: center;
+    padding: 14px;
+}
+
+.safe-map-card h2 {
+    margin: 0 0 6px;
+    font-size: 18px;
+}
+
+.safe-map-card p {
+    margin: 0 0 10px;
+    color: #9fb2cc;
+}
+
+.safe-map-card-actions {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+/* VRZ */
+.vrz-blink,
+.vrz-blink > div,
+.vrz-vehicle {
+    animation: vrzPulse .72s infinite alternate;
+}
+
+@keyframes vrzPulse {
+    0% {
+        filter: brightness(.95) drop-shadow(0 0 0 rgba(35, 214, 255, 0));
+        transform: scale(1);
+    }
+    100% {
+        filter: brightness(1.35) drop-shadow(0 0 10px rgba(35, 214, 255, .95));
+        transform: scale(1.08);
+    }
+}
+
+.vrz-ring {
+    position: relative;
+}
+
+.vrz-ring::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border-radius: 8px;
+    border: 2px solid rgba(35,214,255,.75);
+    animation: vrzRing 1s infinite;
+}
+
+@keyframes vrzRing {
+    from { transform: scale(.9); opacity: .9; }
+    to { transform: scale(1.25); opacity: 0; }
+}
+
+#centerSwitchModal {
+    display: none;
+}
+
+
+
+/* ===== UPDATE: FILTRY VÝJEZDŮ + DETAIL TLAČÍTKA + TRANSPORT ===== */
+
+.incident-filterbar {
+    display: flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+    flex-wrap: wrap !important;
+}
+
+.incident-filterbar button {
+    min-width: auto !important;
+    padding: 4px 8px !important;
+    border-radius: 7px !important;
+    border: 1px solid rgba(15, 23, 42, .28) !important;
+    color: #102033 !important;
+    background: linear-gradient(#ffffff, #dbe6f2) !important;
+    font-weight: 800 !important;
+    text-shadow: none !important;
+    box-shadow: none !important;
+}
+
+.incident-filterbar button.active {
+    color: #ffffff !important;
+    background: linear-gradient(135deg, #5b21b6, #9b5cff 52%, #2563eb) !important;
+    box-shadow: 0 0 0 1px rgba(155,92,255,.25), 0 5px 12px rgba(37,99,235,.20) !important;
+}
+
+.action-btn,
+.detail-actions button,
+.data-table button,
+.modal button,
+.unit-choice button {
+    position: relative !important;
+    display: inline-block !important;
+    margin: 2px 3px !important;
+    border: 1px solid rgba(0,0,0,.35) !important;
+    border-radius: 8px !important;
+    padding: 7px 11px !important;
+    min-width: 86px !important;
+    color: #ffffff !important;
+    font-weight: 900 !important;
+    letter-spacing: .1px;
+    text-shadow: 0 1px 1px rgba(0,0,0,.45) !important;
+    background: linear-gradient(135deg, #0f766e, #22d3ee 52%, #2563eb) !important;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.24), 0 4px 11px rgba(0,0,0,.28) !important;
+    cursor: pointer !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+}
+
+.action-btn:hover,
+.detail-actions button:hover,
+.data-table button:hover,
+.modal button:hover,
+.unit-choice button:hover {
+    filter: brightness(1.1) !important;
+    transform: translateY(-1px);
+}
+
+.action-btn.primary {
+    background: linear-gradient(135deg, #16a34a, #2ee77f 50%, #0f7d3c) !important;
+}
+
+.action-btn.transport {
+    background: linear-gradient(135deg, #1d4ed8, #23d6ff 52%, #2463eb) !important;
+}
+
+.action-btn.red,
+.data-table button.red,
+.modal button.red,
+.red-btn {
+    background: linear-gradient(135deg, #9f1239, #ff4164 52%, #be123c) !important;
+}
+
+.action-btn.detail {
+    background: linear-gradient(135deg, #374151, #64748b 52%, #1f2937) !important;
+}
+
+.action-btn.soft {
+    background: linear-gradient(135deg, #7c2d12, #ffb020 52%, #9a3412) !important;
+}
+
+.detail-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 10px 12px 8px;
+}
+
+.detail-table {
+    width: calc(100% - 24px);
+    margin: 8px 12px 12px;
+    border-collapse: collapse;
+}
+
+.detail-table th,
+.detail-table td {
+    border: 1px solid #b7c0cb;
+    padding: 7px;
+    vertical-align: top;
+    background: #f8fafc;
+}
+
+.detail-table th {
+    width: 165px;
+    background: #dce6f1;
+    text-align: left;
+}
+
+.transport-badge {
+    margin-top: 4px;
+    display: inline-block;
+    padding: 3px 6px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+.transport-badge.need {
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fca5a5;
+}
+
+.transport-badge.none {
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #86efac;
+}
+
+.transport-badge.wait {
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fbbf24;
+}
+
+.transport-decision {
+    margin: 10px 12px;
+    padding: 10px;
+    border-radius: 9px;
+    border: 1px solid #c7d2fe;
+    background: #eef2ff;
+    color: #1e293b;
+    line-height: 1.35;
+}
+
+.transport-decision.need {
+    background: #fee2e2;
+    border-color: #fca5a5;
+    color: #7f1d1d;
+}
+
+.transport-decision.none {
+    background: #dcfce7;
+    border-color: #86efac;
+    color: #14532d;
+}
+
+.transport-decision.wait {
+    background: #fef3c7;
+    border-color: #fbbf24;
+    color: #78350f;
+}
+
+.transport-decision.muted {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #475569;
+}
+
+/* pěknější mapové ikony událostí */
+.map-marker {
+    width: 34px !important;
+    height: 34px !important;
+    border-radius: 50% !important;
+    border: 3px solid #111827 !important;
+    color: #111827 !important;
+    background: #ffffff !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-weight: 900 !important;
+    font-size: 11px !important;
+    box-shadow: 0 3px 9px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.55) !important;
+}
+
+.map-marker span {
+    display: block;
+    line-height: 1;
+}
+
+.map-marker.case-p1 {
+    background: radial-gradient(circle at 35% 25%, #fecaca, #ef4444 65%, #991b1b) !important;
+    color: #ffffff !important;
+    animation: emergencyPulse 1s infinite alternate;
+}
+
+.map-marker.case-p2 {
+    background: radial-gradient(circle at 35% 25%, #fed7aa, #f97316 65%, #9a3412) !important;
+    color: #ffffff !important;
+}
+
+.map-marker.case-p3 {
+    background: radial-gradient(circle at 35% 25%, #fef9c3, #fde047 65%, #a16207) !important;
+    color: #111827 !important;
+}
+
+.map-marker.case-p4 {
+    background: radial-gradient(circle at 35% 25%, #dbeafe, #60a5fa 65%, #1d4ed8) !important;
+    color: #ffffff !important;
+}
+
+@keyframes emergencyPulse {
+    from {
+        transform: scale(1);
+        filter: drop-shadow(0 0 0 rgba(239,68,68,0));
+    }
+    to {
+        transform: scale(1.08);
+        filter: drop-shadow(0 0 12px rgba(239,68,68,.75));
+    }
+}
+
+/* ve vyhodnocení hovoru a detailu nezanikají primární tlačítka */
+#callModalContent button,
+#caseModalContent button,
+#unitModalContent button {
+    margin-top: 8px !important;
+    margin-bottom: 8px !important;
+}

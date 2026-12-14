@@ -1,0 +1,35 @@
+services:
+  web:
+    build: .
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    environment:
+      TZ: Europe/Prague
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_NAME: ${DB_NAME:-dispecink_izs_msk}
+      DB_USER: ${DB_USER:-dispecink}
+      DB_PASS: ${DB_PASS:-dispecink}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: mariadb:11
+    environment:
+      MARIADB_DATABASE: ${DB_NAME:-dispecink_izs_msk}
+      MARIADB_USER: ${DB_USER:-dispecink}
+      MARIADB_PASSWORD: ${DB_PASS:-dispecink}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASS:-root-dispecink}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  db_data:

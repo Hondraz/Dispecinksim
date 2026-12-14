@@ -1,0 +1,26 @@
+slozka;kod;nazev;mesto;lat;lng;typ;source
+PCR;PCR-OVA-MRP;MŘP Ostrava;Ostrava;49.8407050;18.2892000;PCR;Policie ČR Ostrava contacts
+PCR;PCR-OVA-HRAB;OOP Hrabůvka;Ostrava;49.7853978;18.2646294;PCR;Policie ČR Ostrava contacts
+PCR;PCR-OVA-MH;OOP Mariánské Hory;Ostrava;49.8349044;18.2518372;PCR;Policie ČR Ostrava contacts
+PCR;PCR-OVA-STRED;OOP Ostrava-střed;Ostrava;49.8344486;18.2828253;PCR;Policie ČR Ostrava contacts
+PCR;PCR-OVA-POR1;OOP Poruba 1;Ostrava;49.8262025;18.1742806;PCR;Policie ČR Ostrava contacts
+PCR;PCR-OVA-POR2;OOP Poruba 2;Ostrava;49.8413592;18.1785519;PCR;Policie ČR Ostrava contacts
+PCR;PCR-OVA-PRIVOZ;OOP Přívoz;Ostrava;49.8514606;18.2676736;PCR;Policie ČR Ostrava contacts
+PCR;PCR-OVA-SLEZ;OOP Slezská Ostrava;Ostrava;49.8447539;18.2947994;PCR;Policie ČR Ostrava contacts
+PCR;PCR-OVA-VIT;OOP Vítkovice;Ostrava;49.8082811;18.2512617;PCR;Policie ČR Ostrava contacts
+PCR;PCR-OVA-ZAB;OOP Zábřeh;Ostrava;49.7916186;18.2392592;PCR;Policie ČR Ostrava contacts
+PCR;PCR-FM;OOP Frýdek-Místek;Frýdek-Místek;49.6859;18.3481;PCR;Policie ČR ÚO Frýdek-Místek contacts
+PCR;PCR-TRI;OOP Třinec;Třinec;49.6776;18.6708;PCR;Policie ČR ÚO Frýdek-Místek contacts
+PCR;PCR-FREN;OOP Frenštát pod Radhoštěm;Frenštát pod Radhoštěm;49.5461250;18.2125725;PCR;Policie ČR OOP Frenštát official GPS
+PCR;PCR-NJ;OOP Nový Jičín;Nový Jičín;49.5977908;18.0061603;PCR;Policie ČR OOP Nový Jičín official GPS
+PCR;PCR-STUD;OOP Studénka;Studénka;49.7133111;18.0542850;PCR;Policie ČR OOP Studénka official GPS
+PCR;PCR-FUL;OOP Fulnek;Fulnek;49.7137767;17.9056464;PCR;Policie ČR OOP Fulnek official GPS
+PCR;PCR-ODRY;OOP Odry;Odry;49.6710289;17.8375558;PCR;Policie ČR OOP Odry official GPS
+PCR;PCR-BR;OOP Bruntál;Bruntál;49.9864478;17.4658914;PCR;Policie ČR OOP Bruntál official GPS
+PCR;PCR-KRN;OOP Krnov;Krnov;50.0907808;17.6934097;PCR;Policie ČR OOP Krnov official GPS
+PCR;PCR-RYM;OOP Rýmařov;Rýmařov;49.9338639;17.2695253;PCR;Policie ČR OOP Rýmařov official GPS
+PCR;PCR-KA1;OOP Karviná 1;Karviná;49.8678544;18.5317367;PCR;Policie ČR OOP Karviná 1 official GPS
+PCR;PCR-KA7;OOP Karviná 7;Karviná;49.8595783;18.5584025;PCR;Policie ČR OOP Karviná 7 official GPS
+PCR;PCR-HAV1;OOP Havířov 1;Havířov;49.7807950;18.4350531;PCR;Policie ČR OOP Havířov 1 official GPS
+PCR;PCR-OP;OOP Opava;Opava;49.9335458;17.8957542;PCR;Policie ČR OOP Opava official GPS
+PCR;PCR-VITKOV;OOP Vítkov;Vítkov;49.7770706;17.7546167;PCR;Policie ČR OOP Vítkov official GPS

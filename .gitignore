@@ -1,0 +1,25 @@
+# Local secrets
+db.php
+.env
+*.env
+
+# Runtime / temporary files
+*.log
+cache/
+tmp/
+temp/
+backups/
+uploads/
+
+# Local installers / maintenance scripts copied to web root
+install_done.php
+test_db.php
+fix_*.php
+migrate_*.php
+import_*.php
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

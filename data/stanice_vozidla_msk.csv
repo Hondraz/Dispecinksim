@@ -1,0 +1,104 @@
+typ;kod_stanice;nazev;mesto;lat;lng;volaci_znak;typ_posadky;puvodni_typ
+stanice;BOH;Výjezdové stanoviště Bohumín;Bohumín;49.9095134;18.3578819;;;
+stanice;BRU;Výjezdové stanoviště Bruntál;Bruntál;49.9889654;17.453983;;;
+stanice;BIL;Výjezdové stanoviště Bílovec;Bílovec;49.7575247;18.0246621;;;
+stanice;DBZ;Výjezdové stanoviště Dolní Benešov - Zábřeh;Dolní Benešov - Zábřeh;49.9219118;18.0786333;;;
+stanice;FRE;Výjezdové stanoviště Frenštát p. R.;Frenštát pod Radhoštěm;49.5495965;18.2044266;;;
+stanice;FM;Výjezdové stanoviště Frýdek Místek;Frýdek-Místek;49.6910426;18.3567975;;;
+stanice;FNO;Výjezdové stanoviště Frýndlant n. O.;Frýdlant nad Ostravicí;49.5892797;18.345897;;;
+stanice;FUL;Výjezdové stanoviště Fulnek;Fulnek;49.714095;17.9108922;;;
+stanice;HAV;Výjezdové stanoviště Havířov;Havířov;49.7858579;18.4378997;;;
+stanice;HLU;Výjezdové stanoviště Hlučín;Hlučín;49.8997946;18.186678;;;
+stanice;JAB;Výjezdové stanoviště Jablunkov;Jablunkov;49.5759262;18.7621464;;;
+stanice;KAR;Výjezdové stanoviště Karviná;Karviná;49.8484098;18.5484721;;;
+stanice;KOP;Výjezdové stanoviště Kopřivnice;Kopřivnice;49.6034574;18.1706678;;;
+stanice;KRN;Výjezdové stanoviště Krnov;Krnov;50.0778585;17.6885167;;;
+stanice;MOS;Výjezdové stanoviště Mošnov;Mošnov;49.6882268;18.1241613;;;
+stanice;MAL;Výjezdové stanoviště Město Albrechtice;Město Albrechtice;50.1615437;17.5788466;;;
+stanice;NJ;Výjezdové stanoviště Nový Jičín;Nový Jičín;49.5958169;18.0074934;;;
+stanice;NOS;Výjezdové stanoviště Nošovice;Nošovice;49.6701949;18.4372584;;;
+stanice;ODR;Výjezdové stanoviště Odry;Odry;49.6652515;17.8302531;;;
+stanice;OPA-HZS;Výjezdové stanoviště Opava HZS;Opava;49.9343233;17.9181982;;;
+stanice;OPA-SN;Výjezdové stanoviště Opava SN;Opava;49.9364762;17.8766066;;;
+stanice;ORL;Výjezdové stanoviště Orlová;Orlová;49.8762024;18.4346096;;;
+stanice;OVA-IBC;Výjezdové stanoviště Ostrava IBC;Ostrava;49.8332207;18.2795253;;;
+stanice;OVA-JIH;Výjezdové stanoviště Ostrava Jih;Ostrava;49.7726155;18.2554821;;;
+stanice;OVA-POR;Výjezdové stanoviště Ostrava Poruba;Ostrava;49.8432131;18.1826292;;;
+stanice;OVA-SLE;Výjezdové stanoviště Ostrava Slezská;Ostrava;49.8417647;18.3318097;;;
+stanice;OVA-ZAB;Výjezdové stanoviště Ostrava Zábřeh;Ostrava;49.8019208;18.2312268;;;
+stanice;RYM;Výjezdové stanoviště Rýmařov;Rýmařov;49.9346411;17.2724631;;;
+stanice;STU;Výjezdové stanoviště Studénka;Studénka;49.7088936;18.0542738;;;
+stanice;TRI;Výjezdové stanoviště Třinec;Třinec;49.6758555;18.6904321;;;
+stanice;VRB;Výjezdové stanoviště Vrbno pod Pradědem;Vrbno pod Pradědem;50.1210039;17.3813099;;;
+stanice;VIT;Výjezdové stanoviště Vítkov;Vítkov;49.774224;17.7490059;;;
+stanice;CTE;Výjezdové stanoviště Český Těšín;Český Těšín;49.7495564;18.6237019;;;
+posadka;BOH;;;49.9095134;18.3578819;4 Bohumín RZP /452/;RZP;RTW
+posadka;BRU;;;49.9889654;17.453983;2 Bruntál RLP /217/;RLP;NAW
+posadka;BRU;;;49.9889654;17.453983;2 Bruntál RZP 1 /211/;RZP;RTW
+posadka;BRU;;;49.9889654;17.453983;2 Bruntál RZP 2 /215/;RZP;RTW
+posadka;BRU;;;49.9889654;17.453983;2 Bruntál RZP 3 /217/;RZP;RTW
+posadka;BIL;;;49.7575247;18.0246621;5 Bílovec RZP /533/;RZP;RTW
+posadka;DBZ;;;49.9219118;18.0786333;6 Dolní Benešov RZP /628/;RZP;RTW
+posadka;FRE;;;49.5495965;18.2044266;5 Frenštát p.Radh. RZP /542/;RZP;RTW
+posadka;FM;;;49.6910426;18.3567975;3 Frýdek-Místek RV /313/;RV;NEF
+posadka;FM;;;49.6910426;18.3567975;3 Frýdek-Místek RZP 1 /347/;RZP;RTW
+posadka;FM;;;49.6910426;18.3567975;3 Frýdek-Místek RZP 2 /337/;RZP;RTW
+posadka;FNO;;;49.5892797;18.345897;3 Frýdlant n.Ostr. RZP /346/;RZP;RTW
+posadka;FUL;;;49.714095;17.9108922;5 Fulnek RZP /546/;RZP;RTW
+posadka;HAV;;;49.7858579;18.4378997;4 Havířov RLP /423/;RLP;NAW
+posadka;HAV;;;49.7858579;18.4378997;4 Havířov RZP 1 /422/;RZP;RTW
+posadka;HAV;;;49.7858579;18.4378997;4 Havířov RZP 2 /424/;RZP;RTW
+posadka;HAV;;;49.7858579;18.4378997;4 Havířov RZP 3 /426/;RZP;RTW
+posadka;HLU;;;49.8997946;18.186678;6 Hlučín RV /646/;RV;NEF
+posadka;HLU;;;49.8997946;18.186678;6 Hlučín RZP /612/;RZP;RTW
+posadka;JAB;;;49.5759262;18.7621464;3 Jablunkov RZP /323/;RZP;RTW
+posadka;KAR;;;49.8484098;18.5484721;4 Karviná RLP /413/;RLP;NAW
+posadka;KAR;;;49.8484098;18.5484721;4 Karviná RZP 1 /412/;RZP;RTW
+posadka;KAR;;;49.8484098;18.5484721;4 Karviná RZP 2 /414/;RZP;RTW
+posadka;KOP;;;49.6034574;18.1706678;5 Kopřivnice RV /515/;RV;NEF
+posadka;KOP;;;49.6034574;18.1706678;5 Kopřivnice RZP /536/;RZP;RTW
+posadka;KRN;;;50.0778585;17.6885167;2 Krnov RV /227/;RV;NEF
+posadka;KRN;;;50.0778585;17.6885167;2 Krnov RZP 1 /226/;RZP;RTW
+posadka;KRN;;;50.0778585;17.6885167;2 Krnov RZP 2 /224/;RZP;RTW
+posadka;MOS;;;49.6882268;18.1241613;3 Mošnov RZP /355/;RZP;RTW
+posadka;MAL;;;50.1615437;17.5788466;2 M.Albrechtice RZP /216/;RZP;RTW
+posadka;NJ;;;49.5958169;18.0074934;5 Nový Jičín RLP /522/;RLP;NAW
+posadka;NJ;;;49.5958169;18.0074934;5 Nový Jičín RZP 1 /518/;RZP;RTW
+posadka;NJ;;;49.5958169;18.0074934;5 Nový Jičín RZP 2 /519/;RZP;RTW
+posadka;NOS;;;49.6701949;18.4372584;3 Nošovice RZP /328/;RZP;RTW
+posadka;ODR;;;49.6652515;17.8302531;5 Odry RZP /525/;RZP;RTW
+posadka;OPA-HZS;;;49.9343233;17.9181982;6 Opava HZS RZP /631/;RZP;RTW
+posadka;OPA-SN;;;49.9364762;17.8766066;6 Opava SN RV /647/;RV;NEF
+posadka;OPA-SN;;;49.9364762;17.8766066;6 Opava SN RZP 1 /630/;RZP;RTW
+posadka;OPA-SN;;;49.9364762;17.8766066;6 Opava SN RZP 2 /623/;RZP;RTW
+posadka;ORL;;;49.8762024;18.4346096;4 Orlová RLP /434/;RLP;NAW
+posadka;ORL;;;49.8762024;18.4346096;4 Orlová RZP 1 /432/;RZP;RTW
+posadka;ORL;;;49.8762024;18.4346096;4 Orlová RZP 2 /434/;RZP;RTW
+posadka;OVA-IBC;;;49.8332207;18.2795253;1 Ostrava IBC RLP /142/;RLP;NAW
+posadka;OVA-IBC;;;49.8332207;18.2795253;1 Ostrava IBC RZP 1 /141/;RZP;RTW
+posadka;OVA-IBC;;;49.8332207;18.2795253;1 Ostrava IBC RZP 2 /137/;RZP;RTW
+posadka;OVA-JIH;;;49.7726155;18.2554821;1 Ostrava Jih RLP /131/;RLP;NAW
+posadka;OVA-JIH;;;49.7726155;18.2554821;1 Ostrava Jih RZP /146/;RZP;RTW
+posadka;OVA-JIH;;;49.7726155;18.2554821;7 Ostrava Jih Speciál HPZ /747/;RZP;G-ITW
+posadka;OVA-JIH;;;49.7726155;18.2554821;7 Ostrava Jih VNN RZP /126/;RZP;I-RTW
+posadka;OVA-POR;;;49.8432131;18.1826292;1 Ostrava Poruba RV /140/;RV;NEF
+posadka;OVA-POR;;;49.8432131;18.1826292;1 Ostrava Poruba RZP 1 /143/;RZP;RTW
+posadka;OVA-POR;;;49.8432131;18.1826292;1 Ostrava Poruba RZP 2 /148/;RZP;RTW
+posadka;OVA-POR;;;49.8432131;18.1826292;7 Novorozenecká RLP /133/;RLP;NAW
+posadka;OVA-SLE;;;49.8417647;18.3318097;1 Ostrava Slezská RZP /123/;RZP;RTW
+posadka;OVA-ZAB;;;49.8019208;18.2312268;1 Ostrava Zábřeh RV /128/;RV;NEF
+posadka;OVA-ZAB;;;49.8019208;18.2312268;1 Ostrava Zábřeh RZP 1 /127/;RZP;RTW
+posadka;OVA-ZAB;;;49.8019208;18.2312268;1 Ostrava Zábřeh RZP 2 /121/;RZP;RTW
+posadka;OVA-ZAB;;;49.8019208;18.2312268;1 Ostrava Zábřeh RZP 3 /130/;RZP;RTW
+posadka;OVA-ZAB;;;49.8019208;18.2312268;7 Ostrava Zábřeh LZS /K05/;LZZS;RTH
+posadka;RYM;;;49.9346411;17.2724631;2 Rýmařov RV /236/;RV;NEF
+posadka;RYM;;;49.9346411;17.2724631;2 Rýmařov RZP 1 /233/;RZP;RTW
+posadka;RYM;;;49.9346411;17.2724631;2 Rýmařov RZP 2 /237/;RZP;RTW
+posadka;STU;;;49.7088936;18.0542738;5 Studénka RZP /527/;RZP;RTW
+posadka;TRI;;;49.6758555;18.6904321;3 Třinec RLP /332/;RLP;NAW
+posadka;TRI;;;49.6758555;18.6904321;3 Třinec RZP 1 /334/;RZP;RTW
+posadka;TRI;;;49.6758555;18.6904321;3 Třinec RZP 2 /349/;RZP;RTW
+posadka;VRB;;;50.1210039;17.3813099;2 Vrbno p.Pr. RZP /253/;RZP;RTW
+posadka;VIT;;;49.774224;17.7490059;6 Vítkov RZP 1 /629/;RZP;RTW
+posadka;VIT;;;49.774224;17.7490059;6 Vítkov RZP 2 /633/;RLP;NAW
+posadka;CTE;;;49.7495564;18.6237019;4 Český Těšín RZP /442/;RZP;RTW
