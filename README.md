@@ -9,8 +9,7 @@
 
 A web-based emergency dispatch simulation game in the style of *112 Operator*, set in the Moravian-Silesian Region (MSK), Czech Republic. You work as a dispatcher at the regional operations centre — answer text-based emergency calls, evaluate them, dispatch ambulance (ZZS), fire (HZS) and police (PČR) units on a 3D map, decide on hospital transport and finish your shift with a score report.
 
-![Dispatch dashboard](docs/screenshots/dashboard-en.png)
-![Call evaluation](docs/screenshots/call-evaluation-en.png)
+![Dispatch dashboard](https://image.thum.io/get/width/1400/crop/900/noanimate/https://dispecink.hondrazlab.fun)
 
 ## ✨ Features
 
