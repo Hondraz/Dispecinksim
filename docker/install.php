@@ -3,7 +3,7 @@
 // Opakované spuštění je bezpečné – pokud tabulky existují, migrace přeskočí.
 declare(strict_types=1);
 
-$host = getenv('DB_HOST') ?: 'db';
+$host = getenv('DB_HOST') ?: '127.0.0.1';
 $port = getenv('DB_PORT') ?: '3306';
 $name = getenv('DB_NAME') ?: 'dispecink_izs_msk';
 $user = getenv('DB_USER') ?: 'dispecink';

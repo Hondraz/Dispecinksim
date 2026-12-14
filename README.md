@@ -16,7 +16,7 @@ A full web-based police dispatch game in the style of *112 Operator*, set in the
 - 🚓 Realistic forces: OOP patrols randomly patrol their area and can stumble on incidents, traffic + public-order per district, **one SWAT team for the whole region**, limited shared dog handlers and detectives
 - 📞 Incidents: traffic accidents incl. hit-and-run, burglary, noise, fights, wanted persons, violence, car theft, mass events, armed offender, missing persons, rare (~1:100) fake/prank calls with no point loss
 - 🔎 Checks (lustration) of plates and persons; witness car image (SVG) with a plate to read, declared searches with a moving target and witness sightings
-- 👤 Accounts: nick + password + e-mail verification code, own shift instance, resume after login, profile stats, badges, leaderboard
+- 👤 Accounts: nick + password (no e-mail verification code), own shift instance, resume after login, profile stats, badges, leaderboard
 - 👥 Multiplayer: invite code/link, districts Ostrava, Opava, Karviná, Frýdek-Místek, Nový Jičín, Bruntál, incident transfer, shared special units, shared radio + operators chat, shared and personal score, host can kick/end
 - 🌦️ Season and weather chosen at shift start (dynamic or fixed), day/night; weather/season affect incident mix
 - 🎤 Media calls on major incidents with a police spokesperson statement/refusal
@@ -29,12 +29,11 @@ A full web-based police dispatch game in the style of *112 Operator*, set in the
 ```bash
 git clone https://github.com/Hondraz/Dispecinksim.git
 cd Dispecinksim
-cp .env.example .env   # set DB passwords and SMTP for verification e-mails
-docker compose up -d --build
+docker compose up -d
 # open http://localhost:8080
 ```
 
-Migrations run automatically on first start. Without SMTP (`SMTP_HOST` empty), registration verification codes are written to the server log — fine for a private instance, set SMTP for a public one. See `.env.example`.
+One container only: the image bundles MariaDB, game data lives in the `/config` volume (`dispecink_data`), migrations run automatically on first start. To use your own external MariaDB/MySQL instead, set `DB_HOST` (and `DB_NAME`/`DB_USER`/`DB_PASS`) in `.env` — see `.env.example`. On Unraid, install **Dispecinksim** from the Hondraz template repository and just set the port and appdata path.
 
 ## 🛠️ Manual install
 
@@ -58,7 +57,7 @@ Plná webová hra dispečinku Policie ČR na styl *112 Operator* pro Moravskosle
 - 🚓 Realistické síly: hlídky OOP náhodně hlídkují a mohou samy narazit na událost, dopravka a pořádková podle okresů, **zásahovka jen 1 pro celý kraj**, omezení sdílení psovodi a kriminalisté
 - 📞 Události: nehody i s ujetím, vloupání, rušení klidu, rvačky, hledané osoby, násilí, krádeže aut, hromadné akce, ozbrojený pachatel, pohřešované osoby, vzácné (~1:100) falešné hovory bez ztráty bodů
 - 🔎 Lustrace SPZ a osob; obrázek vozidla svědka (SVG) s SPZ k přečtení, vyhlášené pátrání s pohybujícím se cílem a hlášeními svědků
-- 👤 Účty: nick + heslo + ověřovací kód z e-mailu, vlastní instance směny, pokračování po přihlášení, statistiky, odznaky, žebříček
+- 👤 Účty: nick + heslo (bez ověřovacího kódu z e-mailu), vlastní instance směny, pokračování po přihlášení, statistiky, odznaky, žebříček
 - 👥 Multiplayer: invite kód/odkaz, okresy Ostrava, Opava, Karviná, Frýdek-Místek, Nový Jičín, Bruntál, předávání událostí, sdílené speciální jednotky, společné rádio i chat, společné i osobní skóre, hostitel může vyhodit/ukončit
 - 🌦️ Roční období a počasí při začátku směny (dynamické nebo pevné), den/noc; počasí a sezóna ovlivňují události
 - 🎤 Média u velkých událostí, mluvčí, vyjádření/odmítnutí
@@ -71,12 +70,11 @@ Plná webová hra dispečinku Policie ČR na styl *112 Operator* pro Moravskosle
 ```bash
 git clone https://github.com/Hondraz/Dispecinksim.git
 cd Dispecinksim
-cp .env.example .env   # nastav hesla DB a SMTP pro ověřovací e-maily
-docker compose up -d --build
+docker compose up -d
 # otevři http://localhost:8080
 ```
 
-Migrace proběhnou automaticky při prvním startu. Bez SMTP (`SMTP_HOST` prázdné) se ověřovací kódy zapisují do logu serveru — pro soukromou instanci stačí, pro veřejnou nastav SMTP. Viz `.env.example`.
+Jeden kontejner: image obsahuje MariaDB, data hry žijí ve volume `/config` (`dispecink_data`), migrace proběhnou automaticky při prvním startu. Vlastní externí MariaDB/MySQL použiješ nastavením `DB_HOST` (a `DB_NAME`/`DB_USER`/`DB_PASS`) v `.env` — viz `.env.example`. Na Unraidu nainstaluj **Dispecinksim** z Hondrazova repozitáře šablon a nastav jen port a cestu appdata.
 
 ## 📄 Licence
 

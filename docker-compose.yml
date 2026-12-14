@@ -1,41 +1,27 @@
+# Jeden kontejner: hra + vestavěná MariaDB, data ve volume dispecink_data.
+# Externí databázi použiješ nastavením DB_HOST v .env (jiný host než localhost).
 services:
-  web:
+  dispecinksim:
+    image: ghcr.io/hondraz/dispecinksim:latest
     build: .
     ports:
       - "${WEB_PORT:-8080}:80"
     environment:
       TZ: Europe/Prague
-      DB_HOST: db
-      DB_PORT: "3306"
+      DB_HOST: ${DB_HOST:-}
+      DB_PORT: ${DB_PORT:-3306}
       DB_NAME: ${DB_NAME:-dispecink_izs_msk}
       DB_USER: ${DB_USER:-dispecink}
-      DB_PASS: ${DB_PASS:-dispecink}
+      DB_PASS: ${DB_PASS:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-dispecink@localhost}
       SMTP_SECURE: ${SMTP_SECURE:-tls}
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: unless-stopped
-
-  db:
-    image: mariadb:11
-    environment:
-      MARIADB_DATABASE: ${DB_NAME:-dispecink_izs_msk}
-      MARIADB_USER: ${DB_USER:-dispecink}
-      MARIADB_PASSWORD: ${DB_PASS:-dispecink}
-      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASS:-root-dispecink}
     volumes:
-      - db_data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
+      - dispecink_data:/config
     restart: unless-stopped
 
 volumes:
-  db_data:
+  dispecink_data:
