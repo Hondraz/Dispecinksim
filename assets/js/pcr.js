@@ -1,0 +1,185 @@
+const I={
+cs:{title:'Dispečink PČR MSK',subtitle:'Operační středisko Policie ČR · Moravskoslezský kraj',help:'Nápověda',logout:'Odhlásit',
+intro:'Jsi operační důstojník Policie ČR pro Moravskoslezský kraj. Přijímej hovory, vysílej hlídky, lustruj osoby a vozidla, vyhlašuj pátrání a spolupracuj s kolegy podle okresů.',
+login:'Přihlášení',register:'Registrace',nickOrEmail:'Nick nebo e-mail',password:'Heslo',verifyInfo:'Poslali jsme ti ověřovací kód na e-mail. Zadej ho:',code:'Kód',verify:'Ověřit',resend:'Poslat kód znovu',
+leaderboard:'Žebříček',continueShift:'Pokračovat v rozehrané směně',newShift:'Nová směna',district:'Tvůj okres',season:'Roční období',
+spring:'Jaro',summer:'Léto',autumn:'Podzim',winter:'Zima',weatherMode:'Počasí',dynamic:'Dynamické',fixed:'Pevné',weather:'Počasí (pevné)',
+clear:'Jasno',rain:'Déšť',storm:'Bouřka',snow:'Sníh',ice:'Náledí',fog:'Mlha',startHour:'Začátek směny (hodina)',startShift:'Začít směnu',
+joinShift:'Připojit se ke směně kolegy',inviteCode:'Invite kód',join:'Připojit',calls:'Hovory a události',units:'Jednotky',
+detail:'Detail události',radio:'Rádio',chat:'Chat operačních',players:'Operační',accept:'Přijmout hovor',fake:'Falešný hovor',
+dispatch:'Vyslat',check:'Lustrace',search:'Vyhlásit pátrání',transfer:'Předat kolegovi',media:'Vyjádření médiím',mediaNo:'Odmítnout média',
+endShift:'Ukončit směnu',leave:'Odejít ze směny',score:'Skóre',resolved:'Vyřešeno',invite:'Invite',speed:'Rychlost',
+tutorial:'<h2>Jak hrát</h2><ol><li>Příchozí hovor klikni a přijmi ho.</li><li>V detailu vyber volnou hlídku a vyšli ji. OOP hlídky jinak samy hlídkují po obvodu.</li><li>Když hlídka žádá lustraci, klikni Lustrace. U nehody s ujetím opiš SPZ z obrázku svědka.</li><li>Po kladné lustraci můžeš vyhlásit pátrání – cíl se pohybuje po mapě, svědci ho mohou zahlédnout.</li><li>Zásahovka je v kraji jen jedna, psovodi a kriminalisté jsou sdílení. Sanitku a hasiče vyžádáš tlačítkem, vyjedou z reálných základen.</li><li>V multiplayeru má každý svůj okres, události můžeš předávat kolegům. Směnu ukončíš kdykoliv, dostaneš report.</li></ol>'},
+en:{title:'Police Dispatch MSK',subtitle:'Police of the Czech Republic operations centre · Moravian-Silesian Region',help:'Help',logout:'Log out',
+intro:'You are a police operations officer for the Moravian-Silesian Region. Take calls, dispatch patrols, run person/vehicle checks, declare searches and cooperate with colleagues by district.',
+login:'Log in',register:'Register',nickOrEmail:'Nick or e-mail',password:'Password',verifyInfo:'We sent a verification code to your e-mail. Enter it:',code:'Code',verify:'Verify',resend:'Resend code',
+leaderboard:'Leaderboard',continueShift:'Continue a shift in progress',newShift:'New shift',district:'Your district',season:'Season',
+spring:'Spring',summer:'Summer',autumn:'Autumn',winter:'Winter',weatherMode:'Weather',dynamic:'Dynamic',fixed:'Fixed',weather:'Weather (fixed)',
+clear:'Clear',rain:'Rain',storm:'Storm',snow:'Snow',ice:'Ice',fog:'Fog',startHour:'Shift start (hour)',startShift:'Start shift',
+joinShift:'Join a colleague\u2019s shift',inviteCode:'Invite code',join:'Join',calls:'Calls and incidents',units:'Units',
+detail:'Incident detail',radio:'Radio',chat:'Operators chat',players:'Operators',accept:'Accept call',fake:'Fake call',
+dispatch:'Dispatch',check:'Check (lustration)',search:'Declare search',transfer:'Transfer to colleague',media:'Media statement',mediaNo:'Refuse media',
+endShift:'End shift',leave:'Leave shift',score:'Score',resolved:'Resolved',invite:'Invite',speed:'Speed',
+tutorial:'<h2>How to play</h2><ol><li>Click an incoming call and accept it.</li><li>Dispatch a free patrol from the detail. OOP patrols otherwise patrol their area.</li><li>When a patrol asks for a check, click Check. For hit-and-run, copy the plate from the witness image.</li><li>After a positive check you can declare a search – the target moves on the map and witnesses may spot it.</li><li>There is only one SWAT team in the region; dog handlers and detectives are shared. Request ambulance/fire by button, they depart from real bases.</li><li>In multiplayer everyone owns a district and incidents can be transferred. End the shift anytime for a report.</li></ol>'}};
+let lang=localStorage.getItem('pcr-lang')||((navigator.language||'cs').startsWith('cs')||(navigator.language||'').startsWith('sk')?'cs':'en');
+let csrf='',user=null,shiftId=null,state=null,selIncident=null,map=null,markers=[],lastRadio=0,lastCall=0,sound=localStorage.getItem('pcr-sound')!=='0';
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function t(k){return I[lang][k]||k}
+function applyLang(){document.documentElement.lang=lang;$$('[data-i]').forEach(e=>e.textContent=t(e.dataset.i));$('#langBtn').textContent=lang==='cs'?'EN':'CZ';localStorage.setItem('pcr-lang',lang)}
+async function api(action,data={},method='POST'){
+ const r=await fetch('api/pcr.php?action='+action,{method,headers:{'Content-Type':'application/json'},body:method==='POST'?JSON.stringify({...data,csrf}):undefined});
+ const j=await r.json().catch(()=>({ok:false,error:'bad_response'})); if(j.csrf)csrf=j.csrf; return j;}
+// zvuky WebAudio
+let AC=null;function beep(f=880,d=.09,type='sine',g=.05){if(!sound)return;try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();
+ const o=AC.createOscillator(),gn=AC.createGain();o.type=type;o.frequency.value=f;gn.gain.value=g;o.connect(gn).connect(AC.destination);
+ o.start();gn.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+d);o.stop(AC.currentTime+d);}catch(e){}}
+function radioBeep(){beep(1240,.07,'square',.03);setTimeout(()=>beep(1240,.07,'square',.03),110)}
+function callRing(){[0,220,440].forEach(x=>setTimeout(()=>beep(660,.16,'sine',.06),x))}
+$('#soundBtn').onclick=()=>{sound=!sound;localStorage.setItem('pcr-sound',sound?'1':'0');$('#soundBtn').textContent=sound?'🔊':'🔇';if(sound)radioBeep()};
+$('#langBtn').onclick=()=>{lang=lang==='cs'?'en':'cs';applyLang();render()};
+$('#helpBtn').onclick=()=>showModal(t('tutorial'));
+$('#modalClose').onclick=()=>$('#modal').classList.add('hidden');
+function showModal(html){$('#modalBody').innerHTML=html;$('#modal').classList.remove('hidden')}
+$$('.tabs button').forEach(b=>b.onclick=()=>{$$('.tabs button').forEach(x=>x.classList.toggle('active',x===b));
+ $('#loginForm').classList.toggle('hidden',b.dataset.tab!=='login');$('#registerForm').classList.toggle('hidden',b.dataset.tab!=='register');$('#verifyForm').classList.add('hidden')});
+function formData(f){return Object.fromEntries(new FormData(f).entries())}
+$('#loginForm').onsubmit=async e=>{e.preventDefault();const j=await api('login',formData(e.target));
+ if(j.ok)boot();else if(j.error==='not_verified'){$('#verifyForm').classList.remove('hidden');$('#verifyForm').email.value=j.email;$('#authMsg').textContent=t('verifyInfo')}
+ else $('#authMsg').textContent='❌ '+j.error};
+$('#registerForm').onsubmit=async e=>{e.preventDefault();const d=formData(e.target);const j=await api('register',d);
+ if(j.ok){$('#registerForm').classList.add('hidden');$('#verifyForm').classList.remove('hidden');$('#verifyForm').email.value=d.email;
+  $('#authMsg').textContent=j.hint||t('verifyInfo')}else $('#authMsg').textContent='❌ '+j.error};
+$('#verifyForm').onsubmit=async e=>{e.preventDefault();const j=await api('verify',formData(e.target));
+ if(j.ok)boot();else $('#authMsg').textContent='❌ '+j.error};
+$('#resendBtn').onclick=async()=>{await api('resend',{email:$('#verifyForm').email.value});$('#authMsg').textContent='📧'};
+$('#logoutBtn').onclick=async()=>{await api('logout');location.reload()};
+async function leaderboard(el){const j=await api('leaderboard',{},'GET');
+ el.innerHTML='<table>'+(j.rows||[]).map((r,i)=>`<tr><td>${i+1}.</td><td>${esc(r.nick)}</td><td>${r.total_score}</td><td>${r.incidents_resolved} ✓</td></tr>`).join('')+'</table>'}
+async function boot(){const j=await api('me',{},'GET');user=j.user;
+ const districts=j.districts||[];['#districtSel','#districtSel2'].forEach(s=>$(s).innerHTML=districts.map(d=>`<option>${esc(d)}</option>`).join(''));
+ if(!user){$('#authView').classList.remove('hidden');$('#lobbyView').classList.add('hidden');leaderboard($('#leaderboard'));return}
+ $('#authView').classList.add('hidden');$('#logoutBtn').classList.remove('hidden');
+ const invite=new URLSearchParams(location.search).get('invite');
+ if(invite){$('#joinForm').invite_code.value=invite}
+ showLobby();}
+async function showLobby(){shiftId=null;$('#gameView').classList.add('hidden');$('#lobbyView').classList.remove('hidden');
+ $('#welcome').textContent='👮 '+user.nick;
+ const p=await api('profile',{},'GET');
+ $('#profileBox').innerHTML=`<span class="badge">${t('score')}: ${p.user.total_score}</span><span class="badge">${t('resolved')}: ${p.user.incidents_resolved}</span>`+
+  (p.badges||[]).map(b=>`<span class="badge green">🏅 ${esc(b)}</span>`).join('');
+ const j=await api('my_shifts',{},'GET');
+ $('#myShifts').innerHTML=(j.shifts||[]).map(s=>`<div class="inc" onclick="enterShift(${s.id})"><b>#${s.id}</b> ${esc(s.district)} · ${t('invite')} ${esc(s.invite_code)} · ${t('score')} ${s.score}</div>`).join('')||'—';
+ leaderboard($('#leaderboard2'));}
+$('#createForm').onsubmit=async e=>{e.preventDefault();const j=await api('create_shift',formData(e.target));
+ if(j.ok){showModal(`<h2>${t('invite')}: ${esc(j.invite_code)}</h2><p>${location.origin}${location.pathname}?invite=${esc(j.invite_code)}</p>`);enterShift(j.shift_id)}
+ else $('#lobbyMsg').textContent='❌ '+j.error};
+$('#joinForm').onsubmit=async e=>{e.preventDefault();const j=await api('join_shift',formData(e.target));
+ if(j.ok)enterShift(j.shift_id);else $('#lobbyMsg').textContent='❌ '+j.error};
+window.enterShift=id=>{shiftId=id;$('#lobbyView').classList.add('hidden');$('#gameView').classList.remove('hidden');
+ initMap();poll();if(!localStorage.getItem('pcr-tutorial')){localStorage.setItem('pcr-tutorial','1');showModal(t('tutorial'))}};
+const unitColors={oop:'#38bdf8',dopravka:'#facc15',poradkova:'#a78bfa',zasahovka:'#ef4444',psovod:'#34d399',kriminaliste:'#f472b6',zzs:'#fde047',hzs:'#fb923c'};
+const unitNames={oop:'OOP hlídka',dopravka:'Dopravka',poradkova:'Pořádková',zasahovka:'Zásahovka',psovod:'Psovod',kriminaliste:'Kriminalisté',zzs:'ZZS',hzs:'HZS'};
+function initMap(){if(map||typeof maplibregl==='undefined')return;
+ map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/dark',center:[18.05,49.83],zoom:8.6,pitch:52,bearing:-12,maxPitch:75});
+ map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
+ map.on('load',()=>{try{map.addSource('terrain-dem',{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:15});
+  map.setTerrain({source:'terrain-dem',exaggeration:1.25});
+  map.addLayer({id:'hillshade',type:'hillshade',source:'terrain-dem',paint:{'hillshade-exaggeration':.35}});}catch(e){}
+  try{const layers=map.getStyle().layers||[];const label=layers.find(l=>l.type==='symbol')?.id;
+   const bl=layers.find(l=>l['source-layer']==='building'&&l.source);
+   if(bl)map.addLayer({id:'buildings-3d',type:'fill-extrusion',source:bl.source,'source-layer':'building',minzoom:13,
+    paint:{'fill-extrusion-color':'#33507c','fill-extrusion-height':['coalesce',['get','render_height'],10],'fill-extrusion-opacity':.9}},label);}catch(e){}
+  renderMap();});}
+function fmtTime(gm){const h=Math.floor(gm/60)%24,m=Math.floor(gm%60);return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')}
+async function poll(){if(!shiftId)return;const j=await api('state&shift_id='+shiftId,{},'GET');
+ if(j.ok){const prevRadio=lastRadio,prevCall=lastCall;state=j;
+  const radios=j.radio||[];if(radios.length){const mx=Math.max(...radios.map(r=>+r.id));
+   if(prevRadio&&mx>prevRadio){const fresh=radios.filter(r=>+r.id>prevRadio);
+    if(fresh.some(r=>r.kind==='call'))callRing();else radioBeep();}
+   lastRadio=mx;}
+  render();}
+ setTimeout(poll,3000);}
+function render(){if(!state)return;const s=state.shift;
+ $('#headInfo').innerHTML=`<span>🕐 <b>${fmtTime(+s.game_min)}</b></span><span>${esc(s.season)} · ${esc(s.weather)}</span>
+  <span>${t('score')} <b>${s.score}</b></span><span>${t('resolved')} <b>${s.resolved}</b></span><span>${t('invite')} <b>${esc(s.invite_code)}</b></span>`;
+ $('#shiftBar').innerHTML=`<span>👮 ${esc(state.me.district)}</span><label>${t('speed')} <select id="speedSel">${[1,2,4,8,16].map(v=>`<option ${+s.speed===v?'selected':''}>${v}</option>`).join('')}</select></label>
+  <button class="small" onclick="copyInvite()">🔗 ${t('invite')}</button>
+  <button class="small warn" onclick="endShift()">${state.me.is_host==1?t('endShift'):t('leave')}</button>`;
+ $('#speedSel').onchange=e=>api('set_speed',{shift_id:shiftId,speed:+e.target.value});
+ const inc=state.incidents||[];
+ $('#incidents').innerHTML=inc.map(i=>`<div class="inc p${i.priority} ${selIncident==i.id?'sel':''}" onclick="selectIncident(${i.id})">
+   <b>#${i.id} ${esc(i.title)}</b> <span class="badge ${i.status==='incoming'?'red':''}">${esc(i.status)}</span>
+   <small>${esc(i.city)} · ${esc(i.district)} · P${i.priority}${i.search_active==1?' · 🔎':''}${i.media_state==='pending'?' · 🎤':''}</small></div>`).join('')||'—';
+ const types=[...new Set((state.units||[]).map(u=>u.type))];
+ const f=$('#unitFilter');const cur=f.value;
+ f.innerHTML='<option value="">Vše / All</option>'+types.map(x=>`<option value="${x}" ${cur===x?'selected':''}>${unitNames[x]||x}</option>`).join('');
+ $('#units').innerHTML=(state.units||[]).filter(u=>!cur||u.type===cur).map(u=>
+  `<div class="unit"><span><span class="dot" style="background:${unitColors[u.type]}"></span>${esc(u.callsign)}</span><small>${esc(u.status)}</small></div>`).join('');
+ $('#radio').innerHTML=(state.radio||[]).map(r=>`<div><b>${fmtTime(+r.game_min)} ${esc(r.sender)}:</b> ${esc(r.message)}</div>`).join('');
+ $('#chat').innerHTML=(state.chat||[]).map(c=>`<div><b>${esc(c.nick)}:</b> ${esc(c.message)}</div>`).join('');
+ $('#players').innerHTML=(state.players||[]).map(p=>`<div class="unit"><span>${p.is_host==1?'👑 ':''}${esc(p.nick)} · ${esc(p.district)}</span>
+   <span>${p.score} ${state.me.is_host==1&&p.is_host!=1?`<button class="small warn" onclick="kick(${p.user_id})">✕</button>`:''}</span></div>`).join('');
+ renderDetail();renderMap();}
+window.copyInvite=()=>{navigator.clipboard?.writeText(location.origin+location.pathname+'?invite='+state.shift.invite_code)};
+window.kick=async id=>{await api('kick',{shift_id:shiftId,user_id:id});pollOnce()};
+async function pollOnce(){const j=await api('state&shift_id='+shiftId,{},'GET');if(j.ok){state=j;render()}}
+window.endShift=async()=>{if(!confirm(t('endShift')+'?'))return;const j=await api('end_shift',{shift_id:shiftId});
+ if(j.report)showModal(`<h2>🏁 ${t('score')}: ${j.report.score} · ${j.report.grade}</h2><p>${t('resolved')}: ${j.report.resolved}</p>`+
+  j.report.players.map(p=>`<div>${esc(p.district)}: ${p.score} (${p.resolved} ✓)</div>`).join(''));
+ shiftId=null;const m=await api('me',{},'GET');user=m.user;showLobby();};
+window.selectIncident=id=>{selIncident=id;render();
+ const i=(state.incidents||[]).find(x=>x.id==id);
+ if(i&&map)map.flyTo({center:[+i.lng,+i.lat],zoom:11.5,pitch:55,duration:900});};
+function carSvg(i){const colors={'modré':'#2563eb','červené':'#dc2626','černé':'#111827','stříbrné':'#9ca3af','bílé':'#f8fafc'};
+ const c=colors[i.car_color]||'#2563eb';
+ return `<div class="carbox"><svg width="260" height="110" viewBox="0 0 260 110">
+ <path d="M20 75 L45 45 L85 38 L105 20 L170 20 L195 38 L235 48 L242 75 Z" fill="${c}" stroke="#e5eefb"/>
+ <rect x="112" y="26" width="48" height="16" fill="#bae6fd"/><circle cx="65" cy="78" r="15" fill="#111"/><circle cx="200" cy="78" r="15" fill="#111"/>
+ <rect x="92" y="82" width="76" height="20" rx="3" fill="#fff"/><text x="130" y="97" text-anchor="middle" font-size="15" font-weight="bold" fill="#111">${esc(i.plate||'')}</text></svg>
+ <div>${esc(i.car_color||'')} ${esc(i.car_model||'')}</div></div>`}
+function renderDetail(){const i=(state?.incidents||[]).find(x=>x.id==selIncident);
+ if(!i){$('#detail').innerHTML='—';return}
+ const free=(state.units||[]).filter(u=>['patrol','idle','returning'].includes(u.status));
+ const assigned=(state.units||[]).filter(u=>u.incident_id==i.id);
+ $('#detail').innerHTML=`<b>#${i.id} ${esc(i.title)}</b> <span class="badge">P${i.priority}</span><span class="badge">${esc(i.status)}</span>
+  <p>${esc(i.description)}</p><p>📍 ${esc(i.city)} · ${esc(i.district)}</p>
+  ${i.witness?`<p>👁️ ${esc(i.witness)}</p>${carSvg(i)}`:''}
+  ${assigned.length?`<p>🚓 ${assigned.map(u=>esc(u.callsign)).join(', ')}</p>`:''}
+  ${i.status==='incoming'?`<button class="small good" onclick="act('accept',${i.id})">${t('accept')}</button>
+   <button class="small warn" onclick="act('close_fake',${i.id})">${t('fake')}</button>`:''}
+  <label>${t('dispatch')}</label><select id="dispatchSel">${free.map(u=>`<option value="${u.id}">${esc(u.callsign)} (${unitNames[u.type]||u.type}, ${esc(u.district)})</option>`).join('')}</select>
+  <button class="small" onclick="dispatchUnit(${i.id})">${t('dispatch')}</button>
+  <div style="margin-top:8px"><button class="small" onclick="support(${i.id},'ZZS')">🚑 ZZS</button>
+  <button class="small" onclick="support(${i.id},'HZS')">🚒 HZS</button></div>
+  <label>${t('check')} (SPZ / jméno)</label><input id="checkQ" placeholder="${i.plate&&i.type!=='hitrun'?esc(i.plate):(i.person?esc(i.person):'1AB 2345')}">
+  <button class="small" onclick="doCheck(${i.id})">${t('check')}</button>
+  ${i.checked==1&&!i.search_active?`<button class="small warn" onclick="act('search_declare',${i.id})">🔎 ${t('search')}</button>`:''}
+  ${i.media_state==='pending'?`<div style="margin-top:8px">🎤 <button class="small good" onclick="media(${i.id},1)">${t('media')}</button>
+   <button class="small" onclick="media(${i.id},0)">${t('mediaNo')}</button></div>`:''}
+  <label>${t('transfer')}</label><select id="transferSel">${(state.players||[]).filter(p=>p.user_id!=state.me.user_id)
+    .map(p=>`<option value="${p.user_id}">${esc(p.nick)} · ${esc(p.district)}</option>`).join('')}</select>
+  <button class="small" onclick="transfer(${i.id})">${t('transfer')}</button>`;}
+window.act=async(a,id)=>{const j=await api(a,{shift_id:shiftId,incident_id:id});if(!j.ok)alert(j.message||j.error);pollOnce()};
+window.dispatchUnit=async id=>{const j=await api('dispatch',{shift_id:shiftId,incident_id:id,unit_id:+$('#dispatchSel').value});
+ if(!j.ok)alert(j.error);pollOnce()};
+window.support=async(id,kind)=>{const j=await api('support',{shift_id:shiftId,incident_id:id,kind});if(!j.ok)alert(j.error);pollOnce()};
+window.doCheck=async id=>{const j=await api('check',{shift_id:shiftId,incident_id:id,query:$('#checkQ').value});
+ alert(j.label||j.result||j.error);pollOnce()};
+window.media=async(id,v)=>{await api('media',{shift_id:shiftId,incident_id:id,statement:v});pollOnce()};
+window.transfer=async id=>{await api('transfer',{shift_id:shiftId,incident_id:id,to_user_id:+$('#transferSel').value});pollOnce()};
+$('#chatForm').onsubmit=async e=>{e.preventDefault();await api('chat',{shift_id:shiftId,message:e.target.message.value});e.target.reset();pollOnce()};
+function renderMap(){if(!map||!state)return;markers.forEach(m=>m.remove());markers=[];
+ (state.units||[]).forEach(u=>{const el=document.createElement('div');el.className='unit-marker';
+  el.style.background=unitColors[u.type]||'#fff';el.title=u.callsign;
+  el.innerHTML=`<span>${esc(u.callsign.split(' ').slice(0,2).join(' '))}</span>`;
+  markers.push(new maplibregl.Marker({element:el}).setLngLat([+u.lng,+u.lat])
+   .setPopup(new maplibregl.Popup({offset:14}).setHTML(`<b>${esc(u.callsign)}</b><br>${unitNames[u.type]||u.type}<br>${esc(u.status)}`)).addTo(map));});
+ (state.incidents||[]).forEach(i=>{const el=document.createElement('div');el.className='inc-marker';
+  el.style.background=['','#ef4444','#f97316','#eab308','#38bdf8'][i.priority]||'#666';el.textContent=i.priority;
+  el.onclick=()=>selectIncident(i.id);
+  markers.push(new maplibregl.Marker({element:el}).setLngLat([+i.lng,+i.lat])
+   .setPopup(new maplibregl.Popup({offset:14}).setHTML(`<b>#${i.id} ${esc(i.title)}</b><br>${esc(i.city)}`)).addTo(map));
+  if(i.search_active==1&&i.target_lat){const tEl=document.createElement('div');tEl.className='inc-marker';tEl.style.background='#111827';tEl.textContent='🔎';
+   markers.push(new maplibregl.Marker({element:tEl}).setLngLat([+i.target_lng,+i.target_lat]).addTo(map));}});}
+$('#soundBtn').textContent=sound?'🔊':'🔇';applyLang();boot();

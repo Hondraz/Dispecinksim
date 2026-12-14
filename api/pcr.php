@@ -1,0 +1,520 @@
+<?php
+declare(strict_types=1);
+// Dispečink PČR MSK – API plné hry. Prepared statements, session, CSRF, rate limit.
+session_start();
+date_default_timezone_set('Europe/Prague');
+header('Content-Type: application/json; charset=utf-8');
+require __DIR__ . '/../db.php';
+/** @var PDO $pdo */
+
+function out(array $d, int $code = 200): void { http_response_code($code); echo json_encode($d, JSON_UNESCAPED_UNICODE); exit; }
+function body(): array { $j = json_decode(file_get_contents('php://input') ?: '', true); return is_array($j) ? $j : $_POST; }
+function csrf(): string { if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16)); return $_SESSION['csrf']; }
+function checkCsrf(array $b): void { if (!hash_equals(csrf(), (string)($b['csrf'] ?? $_SERVER['HTTP_X_CSRF'] ?? ''))) out(['ok'=>false,'error'=>'csrf'], 403); }
+function uid(): ?int { return isset($_SESSION['uid']) ? (int)$_SESSION['uid'] : null; }
+function requireUser(PDO $pdo): array {
+    $id = uid(); if (!$id) out(['ok'=>false,'error'=>'login_required'], 401);
+    $s = $pdo->prepare('SELECT id,nick,email,verified,total_score,shifts_played,incidents_resolved FROM pcr_users WHERE id=?');
+    $s->execute([$id]); $u = $s->fetch(); if (!$u) out(['ok'=>false,'error'=>'login_required'], 401);
+    return $u;
+}
+function rate(PDO $pdo, string $action, int $max, int $minutes): void {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? 'cli';
+    $s = $pdo->prepare('SELECT COUNT(*) FROM pcr_rate WHERE ip=? AND action=? AND created_at > DATE_SUB(NOW(), INTERVAL ? MINUTE)');
+    $s->execute([$ip, $action, $minutes]);
+    if ((int)$s->fetchColumn() >= $max) out(['ok'=>false,'error'=>'rate_limited'], 429);
+    $pdo->prepare('INSERT INTO pcr_rate(ip,action) VALUES(?,?)')->execute([$ip, $action]);
+}
+function radio(PDO $pdo, int $shift, string $sender, string $msg, float $gm, string $kind='radio'): void {
+    $pdo->prepare('INSERT INTO pcr_radio(shift_id,kind,sender,message,game_min) VALUES(?,?,?,?,?)')
+        ->execute([$shift,$kind,$sender,$msg,$gm]);
+}
+function sendMailCode(string $email, string $code): bool {
+    $host = getenv('SMTP_HOST') ?: ''; $from = getenv('SMTP_FROM') ?: 'dispecink@localhost';
+    $subject = 'Dispecink PCR MSK – overovaci kod / verification code';
+    $text = "Tvůj ověřovací kód / Your verification code: {$code}\nPlatí 30 minut / Valid for 30 minutes.";
+    if (!$host) { error_log("[DispecinkPCR] verification code for {$email}: {$code}"); return false; }
+    $port = (int)(getenv('SMTP_PORT') ?: 587); $user = getenv('SMTP_USER') ?: ''; $pass = getenv('SMTP_PASS') ?: '';
+    $secure = strtolower(getenv('SMTP_SECURE') ?: 'tls');
+    $remote = ($secure === 'ssl' ? 'ssl://' : '') . $host . ':' . $port;
+    $fp = @stream_socket_client($remote, $errno, $errstr, 15);
+    if (!$fp) { error_log("[DispecinkPCR] SMTP connect failed: $errstr"); return false; }
+    $read = function() use ($fp) { $r=''; while (($l=fgets($fp,512))!==false) { $r.=$l; if (isset($l[3]) && $l[3]===' ') break; } return $r; };
+    $cmd = function(string $c) use ($fp,$read) { fwrite($fp,$c."\r\n"); return $read(); };
+    $read(); $cmd('EHLO dispecink');
+    if ($secure === 'tls') { $cmd('STARTTLS'); stream_socket_enable_crypto($fp, true, STREAM_CRYPTO_METHOD_TLS_CLIENT); $cmd('EHLO dispecink'); }
+    if ($user !== '') { $cmd('AUTH LOGIN'); $cmd(base64_encode($user)); $cmd(base64_encode($pass)); }
+    $cmd('MAIL FROM: <'.$from.'>'); $cmd('RCPT TO: <'.$email.'>'); $cmd('DATA');
+    fwrite($fp, "From: {$from}\r\nTo: {$email}\r\nSubject: {$subject}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{$text}\r\n.\r\n");
+    $read(); $cmd('QUIT'); fclose($fp); return true;
+}
+const DISTRICTS = ['Ostrava','Opava','Karviná','Frýdek-Místek','Nový Jičín','Bruntál'];
+function districtForCity(string $city): string {
+    $map = ['Ostrava'=>'Ostrava','Opava'=>'Opava','Vítkov'=>'Opava','Hlučín'=>'Opava','Dolní Benešov - Zábřeh'=>'Opava',
+      'Karviná'=>'Karviná','Havířov'=>'Karviná','Bohumín'=>'Karviná','Orlová'=>'Karviná','Český Těšín'=>'Karviná',
+      'Frýdek-Místek'=>'Frýdek-Místek','Frýdek Místek'=>'Frýdek-Místek','Třinec'=>'Frýdek-Místek','Frenštát pod Radhoštěm'=>'Nový Jičín',
+      'Frenštát p. R.'=>'Nový Jičín','Frýdlant nad Ostravicí'=>'Frýdek-Místek','Jablunkov'=>'Frýdek-Místek','Nošovice'=>'Frýdek-Místek',
+      'Nový Jičín'=>'Nový Jičín','Studénka'=>'Nový Jičín','Fulnek'=>'Nový Jičín','Odry'=>'Nový Jičín','Bílovec'=>'Nový Jičín','Kopřivnice'=>'Nový Jičín','Mošnov'=>'Nový Jičín',
+      'Bruntál'=>'Bruntál','Krnov'=>'Bruntál','Rýmařov'=>'Bruntál','Vrbno pod Pradědem'=>'Bruntál','Město Albrechtice'=>'Bruntál'];
+    return $map[$city] ?? 'Ostrava';
+}
+function readCsv(string $file): array {
+    $rows=[]; if (!is_file($file)) return $rows;
+    $h=fopen($file,'r'); $head=fgetcsv($h,0,';');
+    while (($r=fgetcsv($h,0,';'))!==false) { if (count($r)===count($head)) $rows[]=array_combine($head,$r); }
+    fclose($h); return $rows;
+}
+function distKm(float $a,float $b,float $c,float $d): float {
+    $x=deg2rad($c-$a); $y=deg2rad($d-$b); $h=sin($x/2)**2+cos(deg2rad($a))*cos(deg2rad($c))*sin($y/2)**2;
+    return 6371*2*asin(min(1,sqrt($h)));
+}
+function travelMin(float $km, string $type): float { $speed = $type==='zasahovka'?75:55; return max(2, $km/$speed*60*1.35); }
+
+// ---------- seed jednotek ----------
+function seedUnits(PDO $pdo, int $shiftId, float $gm): void {
+    $stations = readCsv(__DIR__.'/../data/pcr_msk_stanice.csv');
+    $ins = $pdo->prepare('INSERT INTO pcr_units(shift_id,type,callsign,district,home_name,home_lat,home_lng,lat,lng,from_lat,from_lng,to_lat,to_lng,move_start,move_end,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    $add = function(string $type,string $callsign,string $district,string $home,float $lat,float $lng,string $status) use ($ins,$shiftId,$gm) {
+        $ins->execute([$shiftId,$type,$callsign,$district,$home,$lat,$lng,$lat,$lng,$lat,$lng,$lat,$lng,$gm,$gm,$status]);
+    };
+    $n=0;
+    foreach ($stations as $s) {
+        $lat=(float)$s['lat']; $lng=(float)$s['lng']; $d=districtForCity($s['mesto']);
+        $count = ($d==='Ostrava') ? 2 : 1;
+        for ($i=1;$i<=$count;$i++) { $n++; $add('oop', 'Hlídka '.$s['nazev'].' '.$i, $d, $s['nazev'], $lat, $lng, 'patrol'); }
+    }
+    $hq = ['Ostrava'=>[49.8407,18.2892],'Opava'=>[49.9335,17.8958],'Karviná'=>[49.8679,18.5317],
+           'Frýdek-Místek'=>[49.6859,18.3481],'Nový Jičín'=>[49.5978,18.0062],'Bruntál'=>[49.9864,17.4659]];
+    foreach ($hq as $d=>$p) {
+        $add('dopravka','Dopravní inspektorát '.$d,$d,'DI '.$d,$p[0],$p[1],'idle');
+        $add('poradkova','Pořádková jednotka '.$d,$d,'ÚO '.$d,$p[0],$p[1],'idle');
+    }
+    // Realistické sdílené síly kraje: zásahovka jen 1.
+    $add('zasahovka','Zásahová jednotka KŘP MSK','Ostrava','KŘP MSK Ostrava',49.8407,18.2892,'idle');
+    $add('psovod','Psovod Ostrava','Ostrava','KŘP MSK',49.8407,18.2892,'idle');
+    $add('psovod','Psovod Frýdek-Místek','Frýdek-Místek','ÚO Frýdek-Místek',49.6859,18.3481,'idle');
+    $add('psovod','Psovod Opava','Opava','ÚO Opava',49.9335,17.8958,'idle');
+    $add('kriminaliste','Kriminalisté Ostrava','Ostrava','SKPV Ostrava',49.8407,18.2892,'idle');
+    $add('kriminaliste','Kriminalisté Karviná','Karviná','SKPV Karviná',49.8679,18.5317,'idle');
+    $add('kriminaliste','Kriminalisté Frýdek-Místek','Frýdek-Místek','SKPV Frýdek-Místek',49.6859,18.3481,'idle');
+    $add('kriminaliste','Kriminalisté Nový Jičín','Nový Jičín','SKPV Nový Jičín',49.5978,18.0062,'idle');
+}
+// ---------- generátor událostí ----------
+function incidentTypes(string $season,string $weather,int $hour): array {
+    $night = $hour>=22 || $hour<6; $summer=$season==='summer'; $winter=$season==='winter';
+    // type, váha, priorita, minuty na místě, specialista, podpora, body
+    $t=[
+     ['traffic', $winter?26:16, 2, 35, 'dopravka', null, 140],
+     ['hitrun', 8, 2, 30, 'dopravka', null, 220],
+     ['burglary', $night?20:10, 2, 40, 'kriminaliste', null, 200],
+     ['noise', $night?20:6, 4, 15, null, null, 70],
+     ['fight', $summer||$night?18:9, 2, 25, null, 'ZZS', 150],
+     ['wanted', 8, 2, 25, null, null, 180],
+     ['violence', 9, 1, 40, 'kriminaliste', 'ZZS', 240],
+     ['car_theft', 9, 3, 30, 'kriminaliste', null, 180],
+     ['drunk', $night?14:4, 4, 15, null, null, 70],
+     ['mass', 4, 2, 60, 'poradkova', null, 260],
+     ['armed', 2, 1, 50, 'zasahovka', 'ZZS', 400],
+     ['missing', 5, 2, 45, 'psovod', null, 220],
+     ['fire_support', $weather==='storm'?8:3, 2, 40, null, 'HZS', 160],
+    ];
+    if ($weather==='snow'||$weather==='ice') $t[0][1]+=18;
+    if ($weather==='rain') $t[0][1]+=8;
+    return $t;
+}
+function pickWeighted(array $t): array { $sum=array_sum(array_column($t,1)); $r=mt_rand(1,(int)$sum);
+    foreach($t as $row){ $r-=$row[1]; if($r<=0) return $row; } return $t[0]; }
+function randPlate(): string { return mt_rand(1,9).chr(65+mt_rand(0,25)).chr(65+mt_rand(0,25)).' '.mt_rand(1000,9999); }
+function spawnIncident(PDO $pdo, array $shift, bool $force=false): ?int {
+    $gm=(float)$shift['game_min']; $hour=((int)floor($gm/60))%24;
+    $cities=[['Ostrava',49.8209,18.2625,34],['Opava',49.9387,17.9026,10],['Karviná',49.8546,18.5419,11],
+      ['Havířov',49.7798,18.4369,11],['Frýdek-Místek',49.6839,18.3500,11],['Nový Jičín',49.5943,18.0104,8],
+      ['Bruntál',49.9881,17.4647,6],['Krnov',50.0896,17.7034,5],['Třinec',49.6776,18.6708,7],['Frenštát pod Radhoštěm',49.5485,18.2110,5],
+      ['Kopřivnice',49.5990,18.1450,6],['Bohumín',49.9040,18.3575,6],['Orlová',49.8490,18.4310,6],['Český Těšín',49.7461,18.6261,5]];
+    $sum=array_sum(array_column($cities,3)); $r=mt_rand(1,$sum); $city=$cities[0];
+    foreach($cities as $c){$r-=$c[3]; if($r<=0){$city=$c;break;}}
+    $lat=$city[1]+mt_rand(-300,300)/10000; $lng=$city[2]+mt_rand(-450,450)/10000;
+    $district=districtForCity($city[0]);
+    $fake = mt_rand(1,100)===1;
+    $row = pickWeighted(incidentTypes($shift['season'],$shift['weather'],$hour));
+    [$type,$w,$prio,$dur,$spec,$support,$points]=$row;
+    $titles=['traffic'=>'Dopravní nehoda','hitrun'=>'Nehoda s ujetím','burglary'=>'Vloupání','noise'=>'Rušení nočního klidu',
+      'fight'=>'Rvačka','wanted'=>'Hledaná osoba','violence'=>'Násilí / napadení','car_theft'=>'Krádež vozidla','drunk'=>'Opilá osoba',
+      'mass'=>'Hromadná akce','armed'=>'Ozbrojený pachatel','missing'=>'Pátrání po osobě','fire_support'=>'Požár / technická událost'];
+    $descs=['traffic'=>'Volající hlásí dopravní nehodu, provoz je omezený.','hitrun'=>'Svědek viděl vozidlo, které po nehodě ujelo.',
+      'burglary'=>'Majitel našel vypáčené dveře, pachatel mohl být ještě uvnitř.','noise'=>'Sousedé si stěžují na hlasitou hudbu a křik.',
+      'fight'=>'Skupina osob se pere před podnikem.','wanted'=>'Občan poznal hledanou osobu.','violence'=>'Nahlášeno napadení, zraněná osoba na místě.',
+      'car_theft'=>'Majitel nenašel své vozidlo na parkovišti.','drunk'=>'Osoba leží na chodníku a nereaguje na oslovení.',
+      'mass'=>'Fotbal / koncert / demonstrace, dav se přesouvá a hrozí potyčky.','armed'=>'Hlášen muž se zbraní, lidé utíkají z místa.',
+      'missing'=>'Rodina pohřešuje blízkou osobu, naposledy viděna v okolí.','fire_support'=>'Hlášen kouř a plameny, policie má zajistit okolí.'];
+    if ($fake) { $type='fake'; $titles['fake']='Podezřelý hovor'; $descs['fake']='Volající mluví zmateně, směje se a nedokáže říct přesné místo. Možný prank call.'; $prio=4; $spec=null; $support=null; $points=50; }
+    $plate=null;$person=null;$check=null;$witness=null;$color=null;$model=null;
+    if (in_array($type,['hitrun','car_theft','traffic','wanted'],true)) {
+        $plate=randPlate();
+        $check=['stolen','wanted_person','driving_ban','clean','clean'][mt_rand(0,4)];
+        if ($type==='car_theft') $check='stolen';
+    }
+    if (in_array($type,['wanted','violence','missing','fight'],true)) {
+        $person=['Jan Novák','Petr Svoboda','Karel Dvořák','Martin Procházka','Tomáš Kučera','Lucie Malá'][mt_rand(0,5)];
+        $check=$check ?: ['wanted_person','clean','clean'][mt_rand(0,2)];
+    }
+    if ($type==='hitrun') {
+        $color=['modré','červené','černé','stříbrné','bílé'][mt_rand(0,4)];
+        $model=['Škoda Octavia','VW Golf','Hyundai i30','Kia Ceed','Toyota Corolla'][mt_rand(0,4)];
+        $witness="Svědek: {$color} {$model}, SPZ {$plate}, ujelo směrem z místa. Na obrázku je vozidlo svědka.";
+    }
+    // vlastník = hráč okresu, jinak hostitel
+    $s=$pdo->prepare('SELECT user_id FROM pcr_shift_players WHERE shift_id=? AND district=? ORDER BY last_seen DESC LIMIT 1');
+    $s->execute([$shift['id'],$district]); $owner=$s->fetchColumn();
+    if (!$owner) { $s=$pdo->prepare('SELECT user_id FROM pcr_shift_players WHERE shift_id=? ORDER BY is_host DESC LIMIT 1'); $s->execute([$shift['id']]); $owner=$s->fetchColumn(); }
+    $media = ($prio===1 || $type==='mass') && mt_rand(1,100)<=60 ? 'pending' : 'none';
+    $ins=$pdo->prepare('INSERT INTO pcr_incidents(shift_id,owner_id,district,type,title,description,city,lat,lng,priority,is_fake,plate,person,check_result,witness,car_color,car_model,need_specialist,need_support,media_state,created_min,resolve_after,points) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    $ins->execute([$shift['id'],$owner?:null,$district,$type,$titles[$type],$descs[$type],$city[0],$lat,$lng,$prio,$fake?1:0,$plate,$person,$check,$witness,$color,$model,$spec,$support,$media,$gm,$dur,$points]);
+    $id=(int)$pdo->lastInsertId();
+    radio($pdo,(int)$shift['id'],'158 / volající',$titles[$type].' – '.$city[0].'. '.$descs[$type],$gm,'call');
+    return $id;
+}
+
+// ---------- simulace ----------
+function unitPos(array $u, float $gm): array {
+    if ($gm >= (float)$u['move_end'] || (float)$u['move_end'] <= (float)$u['move_start']) return [(float)$u['to_lat'],(float)$u['to_lng']];
+    $f=($gm-(float)$u['move_start'])/((float)$u['move_end']-(float)$u['move_start']);
+    return [(float)$u['from_lat']+((float)$u['to_lat']-(float)$u['from_lat'])*$f,
+            (float)$u['from_lng']+((float)$u['to_lng']-(float)$u['from_lng'])*$f];
+}
+function moveUnit(PDO $pdo, array $u, float $lat,float $lng,float $gm,string $status,?int $incident): void {
+    [$clat,$clng]=unitPos($u,$gm);
+    $eta=$gm+travelMin(distKm($clat,$clng,$lat,$lng),$u['type']);
+    $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,from_lat=?,from_lng=?,to_lat=?,to_lng=?,move_start=?,move_end=?,status=?,incident_id=? WHERE id=?')
+        ->execute([$clat,$clng,$clat,$clng,$lat,$lng,$gm,$eta,$status,$incident,$u['id']]);
+}
+function tickShift(PDO $pdo, array $shift): array {
+    if ($shift['status']!=='active') return $shift;
+    $now=time(); $last=strtotime($shift['last_tick']);
+    $elapsed=max(0,min(120,$now-$last)); // reálné sekundy, strop proti skoku
+    if ($elapsed<1) return $shift;
+    $gm=(float)$shift['game_min'] + $elapsed*(int)$shift['speed']/3; // 1s reálně = speed/3 herních min
+    // dynamické počasí občas
+    $weather=$shift['weather'];
+    if ($shift['weather_mode']==='dynamic' && mt_rand(1,200)===1) {
+        $opts=$shift['season']==='winter'?['clear','snow','ice','rain','fog']:['clear','rain','storm','fog','clear'];
+        $weather=$opts[mt_rand(0,count($opts)-1)];
+        radio($pdo,(int)$shift['id'],'Operační středisko','Změna počasí: '.$weather,$gm);
+    }
+    $pdo->prepare('UPDATE pcr_shifts SET game_min=?,weather=?,last_tick=NOW() WHERE id=?')->execute([$gm,$weather,$shift['id']]);
+    $shift['game_min']=$gm; $shift['weather']=$weather;
+    // jednotky: dojezd, hlídkování, návrat
+    $s=$pdo->prepare('SELECT * FROM pcr_units WHERE shift_id=?'); $s->execute([$shift['id']]);
+    foreach($s->fetchAll() as $u){
+        [$lat,$lng]=unitPos($u,$gm);
+        if ($gm>=(float)$u['move_end'] && $u['status']==='enroute') {
+            $pdo->prepare("UPDATE pcr_units SET lat=?,lng=?,status='onscene' WHERE id=?")->execute([$lat,$lng,$u['id']]);
+            radio($pdo,(int)$shift['id'],$u['callsign'],'Na místě události #'.$u['incident_id'].'.',$gm);
+            $pdo->prepare('UPDATE pcr_incidents SET status=?,onscene_min=COALESCE(onscene_min,?) WHERE id=? AND status IN ("accepted","dispatched")')
+                ->execute(['onscene',$gm,$u['incident_id']]);
+            // žádost o lustraci / podporu z místa
+            $q=$pdo->prepare('SELECT * FROM pcr_incidents WHERE id=?'); $q->execute([$u['incident_id']]); $inc=$q->fetch();
+            if ($inc) {
+                if (($inc['plate']||$inc['person']) && !$inc['checked'] && $inc['type']!=='hitrun')
+                    radio($pdo,(int)$shift['id'],$u['callsign'],'Žádám lustraci: '.($inc['plate']?:$inc['person']).'.',$gm);
+                if ($inc['need_specialist'] && $u['type']!==$inc['need_specialist'])
+                    radio($pdo,(int)$shift['id'],$u['callsign'],'Potřebujeme podporu: '.$inc['need_specialist'].'.',$gm);
+                if ($inc['need_support'] && !$inc['support_sent'])
+                    radio($pdo,(int)$shift['id'],$u['callsign'],'Potřebujeme '.$inc['need_support'].' na místo.',$gm);
+            }
+        } elseif ($gm>=(float)$u['move_end'] && $u['status']==='returning') {
+            $st=$u['type']==='oop'?'patrol':'idle';
+            $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,status=?,incident_id=NULL WHERE id=?')->execute([$lat,$lng,$st,$u['id']]);
+        } elseif ($u['status']==='patrol' && $gm>=(float)$u['move_end']) {
+            // náhodné hlídkování kolem OOP; občas sama narazí na událost
+            if (mt_rand(1,300)===1) {
+                $id=spawnIncident($pdo,$shift);
+                if ($id) radio($pdo,(int)$shift['id'],$u['callsign'],'Při hlídce jsme narazili na událost #'.$id.'.',$gm);
+            }
+            $tlat=(float)$u['home_lat']+mt_rand(-250,250)/10000; $tlng=(float)$u['home_lng']+mt_rand(-350,350)/10000;
+            moveUnit($pdo,$u,$tlat,$tlng,$gm,'patrol',null);
+        } else {
+            $pdo->prepare('UPDATE pcr_units SET lat=?,lng=? WHERE id=?')->execute([$lat,$lng,$u['id']]);
+        }
+    }
+    // pátrání: cíl se pohybuje, svědci/hlídky zahlédnou
+    $s=$pdo->prepare('SELECT * FROM pcr_incidents WHERE shift_id=? AND search_active=1 AND status NOT IN ("resolved","closed")');
+    $s->execute([$shift['id']]);
+    foreach($s->fetchAll() as $inc){
+        if ($gm-(float)$inc['target_move_min']>3) {
+            $tlat=(float)$inc['target_lat']+mt_rand(-180,180)/10000; $tlng=(float)$inc['target_lng']+mt_rand(-260,260)/10000;
+            $pdo->prepare('UPDATE pcr_incidents SET target_lat=?,target_lng=?,target_move_min=? WHERE id=?')->execute([$tlat,$tlng,$gm,$inc['id']]);
+            if (mt_rand(1,100)<=22) radio($pdo,(int)$shift['id'],'Svědek','Zahlédl jsem hledané vozidlo/osobu z události #'.$inc['id'].' v okolí '.$inc['city'].'.',$gm,'call');
+            // jednotky jedoucí na pátrání přesměruj
+            $q=$pdo->prepare("SELECT * FROM pcr_units WHERE shift_id=? AND incident_id=? AND status='enroute'");
+            $q->execute([$shift['id'],$inc['id']]);
+            foreach($q->fetchAll() as $u) moveUnit($pdo,$u,$tlat,$tlng,$gm,'enroute',(int)$inc['id']);
+        }
+    }
+    // vyřešení událostí na místě
+    $s=$pdo->prepare('SELECT * FROM pcr_incidents WHERE shift_id=? AND status="onscene"'); $s->execute([$shift['id']]);
+    foreach($s->fetchAll() as $inc){
+        $q=$pdo->prepare("SELECT COUNT(*) FROM pcr_units WHERE incident_id=? AND status='onscene' AND type NOT IN ('zzs','hzs')");
+        $q->execute([$inc['id']]); if ((int)$q->fetchColumn()===0) continue;
+        $need=(float)$inc['resolve_after'];
+        if ($inc['need_specialist']) {
+            $q=$pdo->prepare("SELECT COUNT(*) FROM pcr_units WHERE incident_id=? AND status='onscene' AND type=?");
+            $q->execute([$inc['id'],$inc['need_specialist']]);
+            if ((int)$q->fetchColumn()===0) $need*=1.8;
+        }
+        if ($inc['search_active']) {
+            $q=$pdo->prepare("SELECT * FROM pcr_units WHERE incident_id=? AND status='onscene' LIMIT 1");
+            $q->execute([$inc['id']]); $u=$q->fetch();
+            if (!$u || distKm((float)$u['lat'],(float)$u['lng'],(float)$inc['target_lat'],(float)$inc['target_lng'])>1.2) continue;
+            $need=2;
+        }
+        if ($gm-(float)$inc['onscene_min']>=$need) resolveIncident($pdo,$shift,$inc,$gm);
+    }
+    // nové hovory
+    if ($gm>=(float)$shift['next_incident_min']) {
+        $active=$pdo->prepare('SELECT COUNT(*) FROM pcr_incidents WHERE shift_id=? AND status IN ("incoming","accepted","dispatched","onscene")');
+        $active->execute([$shift['id']]);
+        if ((int)$active->fetchColumn()<14) spawnIncident($pdo,$shift);
+        $gap=mt_rand(6,18);
+        $pdo->prepare('UPDATE pcr_shifts SET next_incident_min=? WHERE id=?')->execute([$gm+$gap,$shift['id']]);
+        $shift['next_incident_min']=$gm+$gap;
+    }
+    return $shift;
+}
+function resolveIncident(PDO $pdo, array $shift, array $inc, float $gm): void {
+    $pdo->prepare('UPDATE pcr_incidents SET status="resolved",search_active=0 WHERE id=?')->execute([$inc['id']]);
+    $pts=(int)$inc['points'];
+    $pdo->prepare('UPDATE pcr_shifts SET score=score+?,resolved=resolved+1 WHERE id=?')->execute([$pts,$shift['id']]);
+    if ($inc['owner_id']) $pdo->prepare('UPDATE pcr_shift_players SET score=score+?,resolved=resolved+1 WHERE shift_id=? AND user_id=?')
+        ->execute([$pts,$shift['id'],$inc['owner_id']]);
+    radio($pdo,(int)$shift['id'],'Operační středisko','Událost #'.$inc['id'].' ('.$inc['title'].') vyřešena. +'.$pts.' bodů.',$gm);
+    $s=$pdo->prepare('SELECT * FROM pcr_units WHERE incident_id=?'); $s->execute([$inc['id']]);
+    foreach($s->fetchAll() as $u) moveUnit($pdo,$u,(float)$u['home_lat'],(float)$u['home_lng'],$gm,'returning',null);
+}
+function getShift(PDO $pdo,int $id): ?array { $s=$pdo->prepare('SELECT * FROM pcr_shifts WHERE id=?'); $s->execute([$id]); return $s->fetch()?:null; }
+function requirePlayer(PDO $pdo,int $shiftId,int $userId): array {
+    $s=$pdo->prepare('SELECT * FROM pcr_shift_players WHERE shift_id=? AND user_id=?'); $s->execute([$shiftId,$userId]);
+    $p=$s->fetch(); if(!$p) out(['ok'=>false,'error'=>'not_in_shift'],403);
+    $pdo->prepare('UPDATE pcr_shift_players SET last_seen=NOW() WHERE shift_id=? AND user_id=?')->execute([$shiftId,$userId]);
+    return $p;
+}
+
+// ---------- akce ----------
+$action=$_GET['action']??'me'; $b=body();
+try {
+if ($action==='me') {
+    $u=uid()?requireUser($pdo):null;
+    out(['ok'=>true,'user'=>$u,'csrf'=>csrf(),'districts'=>DISTRICTS]);
+}
+if ($action==='register') {
+    checkCsrf($b); rate($pdo,'register',5,60);
+    $nick=trim((string)($b['nick']??'')); $email=trim((string)($b['email']??'')); $pass=(string)($b['password']??'');
+    if (!preg_match('/^[\p{L}0-9_.-]{3,40}$/u',$nick) || !filter_var($email,FILTER_VALIDATE_EMAIL) || strlen($pass)<8)
+        out(['ok'=>false,'error'=>'invalid_input'],422);
+    $hash=password_hash($pass, defined('PASSWORD_ARGON2ID')?PASSWORD_ARGON2ID:PASSWORD_BCRYPT);
+    $code=str_pad((string)mt_rand(0,999999),6,'0',STR_PAD_LEFT);
+    try {
+        $pdo->prepare('INSERT INTO pcr_users(nick,email,pass_hash,verify_code_hash,verify_expires) VALUES(?,?,?,?,DATE_ADD(NOW(),INTERVAL 30 MINUTE))')
+            ->execute([$nick,$email,$hash,hash('sha256',$code)]);
+    } catch (PDOException $e) { out(['ok'=>false,'error'=>'nick_or_email_taken'],409); }
+    $sent=sendMailCode($email,$code);
+    out(['ok'=>true,'mail_sent'=>$sent,'hint'=>$sent?null:'SMTP není nastavené, kód je v logu serveru (self-host).']);
+}
+if ($action==='verify') {
+    checkCsrf($b); rate($pdo,'verify',10,30);
+    $email=trim((string)($b['email']??'')); $code=trim((string)($b['code']??''));
+    $s=$pdo->prepare('SELECT * FROM pcr_users WHERE email=?'); $s->execute([$email]); $u=$s->fetch();
+    if (!$u || !$u['verify_code_hash'] || strtotime($u['verify_expires'])<time() || !hash_equals($u['verify_code_hash'],hash('sha256',$code)))
+        out(['ok'=>false,'error'=>'bad_code'],422);
+    $pdo->prepare('UPDATE pcr_users SET verified=1,verify_code_hash=NULL WHERE id=?')->execute([$u['id']]);
+    session_regenerate_id(true); $_SESSION['uid']=(int)$u['id']; $_SESSION['csrf']=bin2hex(random_bytes(16));
+    out(['ok'=>true,'csrf'=>csrf()]);
+}
+if ($action==='resend') {
+    checkCsrf($b); rate($pdo,'resend',3,60);
+    $email=trim((string)($b['email']??''));
+    $s=$pdo->prepare('SELECT id FROM pcr_users WHERE email=? AND verified=0'); $s->execute([$email]);
+    if ($s->fetch()) { $code=str_pad((string)mt_rand(0,999999),6,'0',STR_PAD_LEFT);
+        $pdo->prepare('UPDATE pcr_users SET verify_code_hash=?,verify_expires=DATE_ADD(NOW(),INTERVAL 30 MINUTE) WHERE email=?')
+            ->execute([hash('sha256',$code),$email]); sendMailCode($email,$code); }
+    out(['ok'=>true]);
+}
+if ($action==='login') {
+    checkCsrf($b); rate($pdo,'login',10,15);
+    $login=trim((string)($b['login']??'')); $pass=(string)($b['password']??'');
+    $s=$pdo->prepare('SELECT * FROM pcr_users WHERE nick=? OR email=?'); $s->execute([$login,$login]); $u=$s->fetch();
+    if (!$u || !password_verify($pass,$u['pass_hash'])) out(['ok'=>false,'error'=>'bad_login'],401);
+    if (!$u['verified']) out(['ok'=>false,'error'=>'not_verified','email'=>$u['email']],403);
+    session_regenerate_id(true); $_SESSION['uid']=(int)$u['id']; $_SESSION['csrf']=bin2hex(random_bytes(16));
+    out(['ok'=>true,'csrf'=>csrf(),'nick'=>$u['nick']]);
+}
+if ($action==='logout') { checkCsrf($b); $_SESSION=[]; session_destroy(); out(['ok'=>true]); }
+if ($action==='leaderboard') {
+    $rows=$pdo->query('SELECT nick,total_score,shifts_played,incidents_resolved FROM pcr_users WHERE verified=1 ORDER BY total_score DESC LIMIT 20')->fetchAll();
+    out(['ok'=>true,'rows'=>$rows]);
+}
+if ($action==='tick_all') {
+    foreach($pdo->query('SELECT * FROM pcr_shifts WHERE status="active"')->fetchAll() as $sh) tickShift($pdo,$sh);
+    out(['ok'=>true]);
+}
+$u=requireUser($pdo);
+if ($action==='profile') {
+    $badges=[];
+    if ($u['incidents_resolved']>=1) $badges[]='first_case';
+    if ($u['incidents_resolved']>=25) $badges[]='experienced';
+    if ($u['incidents_resolved']>=100) $badges[]='veteran';
+    if ($u['total_score']>=5000) $badges[]='top_operator';
+    if ($u['shifts_played']>=10) $badges[]='shift_regular';
+    out(['ok'=>true,'user'=>$u,'badges'=>$badges]);
+}
+if ($action==='my_shifts') {
+    $s=$pdo->prepare('SELECT s.*,p.district,p.is_host,p.score AS my_score FROM pcr_shifts s JOIN pcr_shift_players p ON p.shift_id=s.id WHERE p.user_id=? AND s.status="active" ORDER BY s.id DESC');
+    $s->execute([$u['id']]); out(['ok'=>true,'shifts'=>$s->fetchAll()]);
+}
+if ($action==='create_shift') {
+    checkCsrf($b);
+    $season=in_array($b['season']??'',['spring','summer','autumn','winter'],true)?$b['season']:'autumn';
+    $wmode=($b['weather_mode']??'')==='fixed'?'fixed':'dynamic';
+    $weather=in_array($b['weather']??'',['clear','rain','storm','snow','ice','fog'],true)?$b['weather']:'clear';
+    $district=in_array($b['district']??'',DISTRICTS,true)?$b['district']:'Ostrava';
+    $startHour=max(0,min(23,(int)($b['start_hour']??8)));
+    do { $code=strtoupper(substr(bin2hex(random_bytes(4)),0,6));
+         $s=$pdo->prepare('SELECT COUNT(*) FROM pcr_shifts WHERE invite_code=?'); $s->execute([$code]); } while($s->fetchColumn());
+    $gm=$startHour*60;
+    $pdo->prepare('INSERT INTO pcr_shifts(host_id,invite_code,season,weather_mode,weather,game_min,next_incident_min) VALUES(?,?,?,?,?,?,?)')
+        ->execute([$u['id'],$code,$season,$wmode,$weather,$gm,$gm+1]);
+    $id=(int)$pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO pcr_shift_players(shift_id,user_id,district,is_host) VALUES(?,?,?,1)')->execute([$id,$u['id'],$district]);
+    seedUnits($pdo,$id,(float)$gm);
+    radio($pdo,$id,'Operační středisko','Směna zahájena. Okres '.$district.', roční období '.$season.', počasí '.$weather.'.',(float)$gm);
+    out(['ok'=>true,'shift_id'=>$id,'invite_code'=>$code]);
+}
+if ($action==='join_shift') {
+    checkCsrf($b); rate($pdo,'join',20,60);
+    $code=strtoupper(trim((string)($b['invite_code']??'')));
+    $s=$pdo->prepare('SELECT * FROM pcr_shifts WHERE invite_code=? AND status="active"'); $s->execute([$code]); $shift=$s->fetch();
+    if (!$shift) out(['ok'=>false,'error'=>'bad_invite'],404);
+    $s=$pdo->prepare('SELECT district FROM pcr_shift_players WHERE shift_id=?'); $s->execute([$shift['id']]);
+    $taken=array_column($s->fetchAll(),'district');
+    $district=in_array($b['district']??'',DISTRICTS,true)?$b['district']:null;
+    if (!$district || in_array($district,$taken,true)) {
+        $free=array_values(array_diff(DISTRICTS,$taken)); $district=$free[0]??DISTRICTS[mt_rand(0,5)];
+    }
+    $pdo->prepare('INSERT INTO pcr_shift_players(shift_id,user_id,district) VALUES(?,?,?) ON DUPLICATE KEY UPDATE district=VALUES(district)')
+        ->execute([$shift['id'],$u['id'],$district]);
+    radio($pdo,(int)$shift['id'],'Operační středisko',$u['nick'].' se připojil/a, okres '.$district.'.',(float)$shift['game_min']);
+    out(['ok'=>true,'shift_id'=>(int)$shift['id'],'district'=>$district]);
+}
+// akce v rámci směny
+$shiftId=(int)($b['shift_id']??$_GET['shift_id']??0);
+$shift=getShift($pdo,$shiftId); if(!$shift) out(['ok'=>false,'error'=>'shift_not_found'],404);
+$player=requirePlayer($pdo,$shiftId,(int)$u['id']);
+$shift=tickShift($pdo,$shift); $gm=(float)$shift['game_min'];
+if ($action==='state') {
+    $q=function(string $sql) use($pdo,$shiftId){$s=$pdo->prepare($sql);$s->execute([$shiftId]);return $s->fetchAll();};
+    $incidents=$q('SELECT * FROM pcr_incidents WHERE shift_id=? AND status IN ("incoming","accepted","dispatched","onscene") ORDER BY priority,created_min');
+    foreach($incidents as &$i){ if($i['type']==='hitrun' && !$i['checked']) { /* SPZ je ve svědectví/obrázku, hráč ji zadá */ } unset($i['check_result']); }
+    out(['ok'=>true,'shift'=>$shift,'me'=>$player,
+      'players'=>$q('SELECT p.*,u.nick FROM pcr_shift_players p JOIN pcr_users u ON u.id=p.user_id WHERE p.shift_id=?'),
+      'units'=>$q('SELECT * FROM pcr_units WHERE shift_id=? ORDER BY type,callsign'),
+      'incidents'=>$incidents,
+      'radio'=>array_reverse($q('SELECT * FROM pcr_radio WHERE shift_id=? ORDER BY id DESC LIMIT 60')),
+      'chat'=>array_reverse($q('SELECT * FROM pcr_chat WHERE shift_id=? ORDER BY id DESC LIMIT 50'))]);
+}
+checkCsrf($b);
+$incidentId=(int)($b['incident_id']??0);
+$getIncident=function() use($pdo,$incidentId,$shiftId){
+    $s=$pdo->prepare('SELECT * FROM pcr_incidents WHERE id=? AND shift_id=?');$s->execute([$incidentId,$shiftId]);
+    $i=$s->fetch(); if(!$i) out(['ok'=>false,'error'=>'incident_not_found'],404); return $i; };
+if ($action==='accept') { $i=$getIncident();
+    $pdo->prepare('UPDATE pcr_incidents SET status="accepted",owner_id=? WHERE id=?')->execute([$u['id'],$incidentId]);
+    radio($pdo,$shiftId,$u['nick'],'Přijímám událost #'.$incidentId.' ('.$i['title'].').',$gm); out(['ok'=>true]); }
+if ($action==='close_fake') { $i=$getIncident();
+    if (!$i['is_fake']) out(['ok'=>false,'error'=>'not_fake','message'=>'Tohle není falešný hovor, pošli hlídku.'],422);
+    $pdo->prepare('UPDATE pcr_incidents SET status="closed" WHERE id=?')->execute([$incidentId]);
+    $pdo->prepare('UPDATE pcr_shifts SET score=score+50 WHERE id=?')->execute([$shiftId]);
+    $pdo->prepare('UPDATE pcr_shift_players SET score=score+50 WHERE shift_id=? AND user_id=?')->execute([$shiftId,$u['id']]);
+    radio($pdo,$shiftId,$u['nick'],'Událost #'.$incidentId.' vyhodnocena jako falešný hovor. +50 bodů.',$gm); out(['ok'=>true]); }
+if ($action==='dispatch') { $i=$getIncident(); $unitId=(int)($b['unit_id']??0);
+    $s=$pdo->prepare('SELECT * FROM pcr_units WHERE id=? AND shift_id=?');$s->execute([$unitId,$shiftId]);$unit=$s->fetch();
+    if(!$unit) out(['ok'=>false,'error'=>'unit_not_found'],404);
+    if(in_array($unit['status'],['enroute','onscene'],true)) out(['ok'=>false,'error'=>'unit_busy'],409);
+    $tlat=$i['search_active']?(float)$i['target_lat']:(float)$i['lat'];
+    $tlng=$i['search_active']?(float)$i['target_lng']:(float)$i['lng'];
+    moveUnit($pdo,$unit,$tlat,$tlng,$gm,'enroute',$incidentId);
+    $pdo->prepare('UPDATE pcr_incidents SET status=IF(status="incoming","dispatched",status) WHERE id=?')->execute([$incidentId]);
+    radio($pdo,$shiftId,$u['nick'],$unit['callsign'].' vyslána na událost #'.$incidentId.'.',$gm); out(['ok'=>true]); }
+if ($action==='support') { $i=$getIncident(); $kind=($b['kind']??'')==='HZS'?'HZS':'ZZS';
+    // nejbližší reálná základna ZZS/HZS z dat
+    $best=null;$bestD=1e9;
+    if($kind==='HZS'){ foreach(readCsv(__DIR__.'/../data/hzs_msk_stanice.csv') as $st){
+        $d=distKm((float)$i['lat'],(float)$i['lng'],(float)$st['lat'],(float)$st['lng']);
+        if($d<$bestD){$bestD=$d;$best=['name'=>'HZS '.$st['nazev'],'lat'=>(float)$st['lat'],'lng'=>(float)$st['lng']];} } }
+    else { foreach(readCsv(__DIR__.'/../data/stanice_vozidla_msk.csv') as $st){ if(($st['typ']??'')!=='stanice')continue;
+        $d=distKm((float)$i['lat'],(float)$i['lng'],(float)$st['lat'],(float)$st['lng']);
+        if($d<$bestD){$bestD=$d;$best=['name'=>'ZZS '.$st['nazev'],'lat'=>(float)$st['lat'],'lng'=>(float)$st['lng']];} } }
+    if(!$best) out(['ok'=>false,'error'=>'no_base'],500);
+    $pdo->prepare('INSERT INTO pcr_units(shift_id,type,callsign,district,home_name,home_lat,home_lng,lat,lng,from_lat,from_lng,to_lat,to_lng,move_start,move_end,status,incident_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        ->execute([$shiftId,strtolower($kind),$best['name'],$i['district'],$best['name'],$best['lat'],$best['lng'],$best['lat'],$best['lng'],$best['lat'],$best['lng'],$best['lat'],$best['lng'],$gm,$gm,'idle',$incidentId]);
+    $uid2=(int)$pdo->lastInsertId();
+    $s=$pdo->prepare('SELECT * FROM pcr_units WHERE id=?');$s->execute([$uid2]);$unit=$s->fetch();
+    moveUnit($pdo,$unit,(float)$i['lat'],(float)$i['lng'],$gm,'enroute',$incidentId);
+    $pdo->prepare('UPDATE pcr_incidents SET support_sent=1 WHERE id=?')->execute([$incidentId]);
+    radio($pdo,$shiftId,$u['nick'],'Vyžádána podpora '.$kind.': '.$best['name'].' vyjíždí na událost #'.$incidentId.'.',$gm);
+    out(['ok'=>true,'unit'=>$best['name']]); }
+if ($action==='check') { $i=$getIncident(); $query=strtoupper(trim((string)($b['query']??'')));
+    $plate=strtoupper(str_replace(' ','',(string)$i['plate'])); $q=str_replace(' ','',$query);
+    $personMatch=$i['person'] && mb_stripos($query,explode(' ',$i['person'])[1]??$i['person'])!==false;
+    if ($query!=='' && $q!==$plate && !$personMatch) {
+        radio($pdo,$shiftId,'Lustrace','Dotaz „'.$query.'“ – bez záznamu / neshoduje se s událostí.',$gm);
+        out(['ok'=>true,'result'=>'no_match']); }
+    $result=$i['check_result']?:'clean';
+    $pdo->prepare('UPDATE pcr_incidents SET checked=1 WHERE id=?')->execute([$incidentId]);
+    $labels=['stolen'=>'VOZIDLO V PÁTRÁNÍ – kradené','wanted_person'=>'OSOBA V PÁTRÁNÍ','driving_ban'=>'ZÁKAZ ŘÍZENÍ','clean'=>'Bez záznamu – čisté'];
+    radio($pdo,$shiftId,'Lustrace',($i['plate']?:$i['person']?:$query).': '.$labels[$result].'.',$gm);
+    if($result!=='clean'){ $pdo->prepare('UPDATE pcr_shift_players SET score=score+40 WHERE shift_id=? AND user_id=?')->execute([$shiftId,$u['id']]);
+        $pdo->prepare('UPDATE pcr_shifts SET score=score+40 WHERE id=?')->execute([$shiftId]); }
+    out(['ok'=>true,'result'=>$result,'label'=>$labels[$result]]); }
+if ($action==='search_declare') { $i=$getIncident();
+    if(!$i['checked']) out(['ok'=>false,'error'=>'check_first'],422);
+    $pdo->prepare('UPDATE pcr_incidents SET search_active=1,target_lat=?,target_lng=?,target_move_min=?,status="accepted" WHERE id=?')
+        ->execute([(float)$i['lat']+mt_rand(-200,200)/10000,(float)$i['lng']+mt_rand(-300,300)/10000,$gm,$incidentId]);
+    radio($pdo,$shiftId,$u['nick'],'Vyhlašuji pátrání k události #'.$incidentId.' ('.($i['plate']?:$i['person']).'). Všechny hlídky pozor!',$gm);
+    out(['ok'=>true]); }
+if ($action==='transfer') { $i=$getIncident(); $to=(int)($b['to_user_id']??0);
+    $s=$pdo->prepare('SELECT * FROM pcr_shift_players WHERE shift_id=? AND user_id=?');$s->execute([$shiftId,$to]);$tp=$s->fetch();
+    if(!$tp) out(['ok'=>false,'error'=>'player_not_found'],404);
+    $pdo->prepare('UPDATE pcr_incidents SET owner_id=?,district=? WHERE id=?')->execute([$to,$tp['district'],$incidentId]);
+    radio($pdo,$shiftId,$u['nick'],'Předávám událost #'.$incidentId.' kolegovi (okres '.$tp['district'].').',$gm); out(['ok'=>true]); }
+if ($action==='media') { $i=$getIncident(); $give=!empty($b['statement']);
+    $pdo->prepare('UPDATE pcr_incidents SET media_state=? WHERE id=?')->execute([$give?'statement':'refused',$incidentId]);
+    if($give){ $pdo->prepare('UPDATE pcr_shifts SET score=score+30 WHERE id=?')->execute([$shiftId]);
+        $pdo->prepare('UPDATE pcr_shift_players SET score=score+30 WHERE shift_id=? AND user_id=?')->execute([$shiftId,$u['id']]); }
+    radio($pdo,$shiftId,'Mluvčí PČR',$give?'Poskytnuto vyjádření médiím k události #'.$incidentId.'. +30 bodů.':'Média odkázána na pozdější tiskovou zprávu.',$gm);
+    out(['ok'=>true]); }
+if ($action==='chat') { $msg=trim((string)($b['message']??'')); if($msg==='') out(['ok'=>false],422);
+    $pdo->prepare('INSERT INTO pcr_chat(shift_id,user_id,nick,message) VALUES(?,?,?,?)')->execute([$shiftId,$u['id'],$u['nick'],mb_substr($msg,0,500)]);
+    out(['ok'=>true]); }
+if ($action==='set_speed') { $speed=in_array((int)($b['speed']??2),[1,2,4,8,16],true)?(int)$b['speed']:2;
+    $pdo->prepare('UPDATE pcr_shifts SET speed=? WHERE id=?')->execute([$speed,$shiftId]); out(['ok'=>true]); }
+if ($action==='kick') { if(!$player['is_host']) out(['ok'=>false,'error'=>'host_only'],403);
+    $to=(int)($b['user_id']??0);
+    $pdo->prepare('DELETE FROM pcr_shift_players WHERE shift_id=? AND user_id=? AND is_host=0')->execute([$shiftId,$to]);
+    out(['ok'=>true]); }
+if ($action==='leave') { $pdo->prepare('DELETE FROM pcr_shift_players WHERE shift_id=? AND user_id=?')->execute([$shiftId,$u['id']]); out(['ok'=>true]); }
+if ($action==='end_shift') {
+    if(!$player['is_host'] && (int)$shift['host_id']!==(int)$u['id']) {
+        // ne-hostitel jen odejde, směna běží dál
+        $pdo->prepare('DELETE FROM pcr_shift_players WHERE shift_id=? AND user_id=?')->execute([$shiftId,$u['id']]);
+        out(['ok'=>true,'left'=>true]);
+    }
+    $pdo->prepare('UPDATE pcr_shifts SET status="ended",ended_at=NOW() WHERE id=?')->execute([$shiftId]);
+    $s=$pdo->prepare('SELECT * FROM pcr_shift_players WHERE shift_id=?');$s->execute([$shiftId]);$players=$s->fetchAll();
+    foreach($players as $p) $pdo->prepare('UPDATE pcr_users SET total_score=total_score+?,shifts_played=shifts_played+1,incidents_resolved=incidents_resolved+? WHERE id=?')
+        ->execute([$p['score'],$p['resolved'],$p['user_id']]);
+    $grade=$shift['score']>=2000?'S':($shift['score']>=1200?'A':($shift['score']>=700?'B':($shift['score']>=300?'C':'D')));
+    out(['ok'=>true,'report'=>['score'=>(int)$shift['score'],'resolved'=>(int)$shift['resolved'],'grade'=>$grade,
+        'players'=>array_map(fn($p)=>['district'=>$p['district'],'score'=>(int)$p['score'],'resolved'=>(int)$p['resolved']],$players)]]);
+}
+out(['ok'=>false,'error'=>'unknown_action'],404);
+} catch (Throwable $e) { error_log('[DispecinkPCR] '.$e->getMessage()); out(['ok'=>false,'error'=>'server_error'],500); }

@@ -1,301 +1,71 @@
-<!doctype html>
-<html lang="cs">
-<head>
-    <meta charset="utf-8">
-    <title>Dispečink IZS MSK</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-    <link rel="stylesheet" href="assets/css/style.css?v=ops-3d-1">
-    <link rel="stylesheet" href="assets/css/safe_ui_extras.css?v=filters-bot-transport-1">
-</head>
-<body>
-<div class="app-shell">
-    <header class="topbar">
-        <div class="brand">
-            <strong>OPERAČNÍ STŘEDISKO IZS · MSK</strong>
-            <span>Zdravotnické operační středisko · HZS · PČR · Moravskoslezský kraj</span>
-        </div>
-
-        <div class="sys-info">
-            <div><label>Dispečer</label><strong id="playerInfo">nepřihlášen</strong></div>
-            <div><label>Směna</label><strong id="shiftName">---</strong></div>
-            <div><label>Čas</label><strong id="clock">--:--:--</strong></div>
-            <div><label>Volné jednotky</label><strong id="freeUnits">0</strong></div>
-            <div><label>Události</label><strong id="activeCases">0</strong></div>
-            <div><label>Hovory</label><strong id="incomingCount">0</strong></div>
-            <div><label>Online</label><strong id="onlinePlayers">0</strong></div>
-        </div>
-
-        <div class="controls safe-toolbar">
-            <button class="btn green" data-start-shift>Začít směnu</button>
-            <button class="btn orange" data-pause-shift>Přestávka</button>
-            <button class="btn blue" data-resume-shift>Pokračovat</button>
-            <button class="btn red" data-end-shift>Ukončit směnu</button>
-            <button class="btn violet" data-change-center>Změnit středisko</button>
-            <button class="btn cyan" data-detach-map>Odlepit mapu</button>
-            <button class="btn cyan ghost" data-attach-map>Přilepit mapu</button>
-            <button class="btn" data-open-help>❓ Nápověda</button>
-
-            <label>Rychlost</label>
-            <select data-speed-select>
-                <option value="1">1×</option>
-                <option value="2" selected>2×</option>
-                <option value="4">4×</option>
-                <option value="6">6×</option>
-                <option value="8">8×</option>
-                <option value="10">10×</option>
-                <option value="16">16×</option>
-            </select>
-
-            <label>Provoz</label>
-            <select data-call-load-select>
-                <option value="low">nízký</option>
-                <option value="normal">normální</option>
-                <option value="high">zvýšený</option>
-                <option value="peak">špička</option>
-            </select>
-
-            <span id="nextCallInfo">---</span>
-        </div>
-    </header>
-
-    <main class="layout">
-        <section class="left-panel">
-            <section class="panel">
-                <div class="panel-title">
-                    <strong>Příchozí tísňová volání</strong>
-                    <span>ruční vyhodnocení hovoru</span>
-                </div>
-                <div class="table-wrap">
-                    <table class="data-table">
-                        <thead>
-                        <tr>
-                            <th>Čas</th>
-                            <th>P</th>
-                            <th>Text volajícího</th>
-                            <th>Město</th>
-                            <th>Akce</th>
-                        </tr>
-                        </thead>
-                        <tbody id="incomingCallsBody">
-                        <tr><td colspan="5" class="empty">Načítám...</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-
-            <section class="panel">
-                <div class="panel-title">
-                    <strong>Přehled výjezdů</strong>
-                    <span class="incident-filterbar">
-                        <button data-incident-filter="mine" class="active">Moje výjezdy</button>
-                        <button data-incident-filter="shared">Společné IZS</button>
-                        <button data-incident-filter="bots">Boti / kolegové</button>
-                        <button data-incident-filter="all">Vše</button>
-                    </span>
-                </div>
-                <div class="table-wrap">
-                    <table class="data-table">
-                        <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Čas</th>
-                            <th>P</th>
-                            <th>Indikace</th>
-                            <th>Lokalita</th>
-                            <th>Stav</th>
-                            <th>Složky</th>
-                            <th>Jednotky</th>
-                            <th>Akce</th>
-                        </tr>
-                        </thead>
-                        <tbody id="incidentsBody">
-                        <tr><td colspan="9" class="empty">Načítám...</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-
-            <section class="panel">
-                <div class="panel-title">
-                    <strong>Provoz kolegů / botů</strong>
-                    <span>živý provoz v kraji</span>
-                </div>
-                <div class="table-wrap">
-                    <table class="data-table small">
-                        <thead>
-                        <tr>
-                            <th>Čas</th>
-                            <th>Složka</th>
-                            <th>Dispečer</th>
-                            <th>Událost</th>
-                            <th>Jednotka</th>
-                            <th>Stav</th>
-                        </tr>
-                        </thead>
-                        <tbody id="colleaguesBody">
-                        <tr><td colspan="6" class="empty">Načítám...</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-        </section>
-
-        <section class="right-panel">
-            <section class="panel map-panel">
-                <div class="panel-title">
-                    <strong>Mapa oblasti MSK · 3D</strong>
-                    <span>
-                        <button class="safe-mini" data-detach-map>Odlepit</button>
-                        <button class="safe-mini" data-attach-map>Přilepit</button>
-                    </span>
-                </div>
-                <div id="map"></div>
-            </section>
-
-            <section class="bottom-grid">
-                <section class="panel">
-                    <div class="panel-title">
-                        <strong>Jednotky</strong>
-                        <span>stav a cíl</span>
-                    </div>
-                    <div class="table-wrap">
-                        <table class="data-table small">
-                            <thead>
-                            <tr>
-                                <th>Volací znak</th>
-                                <th>Složka</th>
-                                <th>Typ</th>
-                                <th>Stav</th>
-                                <th>Cíl / stanice</th>
-                            </tr>
-                            </thead>
-                            <tbody id="unitsBody">
-                            <tr><td colspan="5" class="empty">Načítám...</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
-
-                <section class="panel">
-                    <div class="panel-title">
-                        <strong>Skóre směny</strong>
-                        <span>živý report</span>
-                    </div>
-                    <div id="shiftScoreBox" class="players-box">Zatím bez směny.</div>
-                </section>
-
-                <section class="panel">
-                    <div class="panel-title">
-                        <strong>Dispečeři online</strong>
-                        <span>hráči a boti</span>
-                    </div>
-                    <div id="playersBox" class="players-box">Načítám...</div>
-                </section>
-
-                <section class="panel">
-                    <div class="panel-title">
-                        <strong>📻 Rádio / hovory</strong>
-                        <span>textový provoz</span>
-                    </div>
-                    <div id="radioBox" class="event-log">Rádio je tiché.</div>
-                </section>
-
-                <section class="panel">
-                    <div class="panel-title">
-                        <strong>Operační log</strong>
-                        <span>poslední události</span>
-                    </div>
-                    <div id="eventLog" class="event-log">Načítám...</div>
-                </section>
-            </section>
-        </section>
-    </main>
-</div>
-
-<div id="loginModal" class="modal-backdrop">
-    <div class="modal-box login-box">
-        <div class="modal-title emergency">
-            <strong>Vstup do směny</strong>
-        </div>
-        <div class="modal-content-pad">
-            <label>Jméno dispečera</label>
-            <input id="loginName" placeholder="např. Erik">
-
-            <label>Středisko</label>
-            <select id="loginRole">
-                <option value="ZZS">Dispečer ZZS</option>
-                <option value="HZS">Dispečer HZS</option>
-                <option value="PCR">Dispečer PČR</option>
-            </select>
-
-            <button id="loginButton" class="btn green full-width">Vstoupit do směny</button>
-            <p class="hint">Hraješ jednu složku (ZZS / HZS / PČR), ostatní doplní kolegové a boti. Rádio i hovory jsou textové.</p>
-        </div>
-    </div>
-</div>
-
-<div id="centerSwitchModal" class="modal-backdrop">
-    <div class="modal-box login-box">
-        <div class="modal-title">
-            <strong>Změnit středisko</strong>
-            <button data-close-modal="centerSwitchModal">×</button>
-        </div>
-        <div class="modal-content-pad">
-            <p class="hint">Středisko lze změnit až po ukončení směny, aby se nerozbily aktivní výjezdy.</p>
-
-            <label>Jméno dispečera</label>
-            <input id="switchName" placeholder="např. Erik">
-
-            <label>Nové středisko</label>
-            <select id="switchRole">
-                <option value="ZZS">Dispečer ZZS</option>
-                <option value="HZS">Dispečer HZS</option>
-                <option value="PCR">Dispečer PČR</option>
-            </select>
-
-            <button class="btn violet full-width" data-confirm-center-switch>Změnit středisko</button>
-        </div>
-    </div>
-</div>
-
-<div id="helpModal" class="modal-backdrop">
-    <div class="modal-box">
-        <div class="modal-title">
-            <strong>Jak hrát – tutoriál</strong>
-            <button data-close-modal="helpModal">×</button>
-        </div>
-        <div class="modal-content-pad">
-            <ol>
-                <li><b>Přihlas se</b> jménem a vyber středisko (ZZS / HZS / PČR). Ovládáš jen jednotky své složky, ostatní řeší kolegové a boti.</li>
-                <li><b>Začni směnu</b> tlačítkem „Začít směnu“. Příchozí tísňová volání se objeví vlevo nahoře a zazvoní.</li>
-                <li><b>Vyhodnoť hovor</b> – klikni „Vyhodnotit“, doplň místo, naléhavost (P1 nejvyšší) a potřebné složky.</li>
-                <li><b>Vyšli jednotku</b> – u výjezdu „Vybrat jednotku“, seznam je seřazený podle vzdálenosti. Jednotka se připraví, vyjede a jede po trase na mapě.</li>
-                <li><b>Na místě</b> jednotka vyšetří pacienta a rozhodne o transportu. Když je transport nutný, klikni „Transport do nemocnice“.</li>
-                <li><b>Ukonči událost</b> až po předání v nemocnici, nebo tlačítkem „Ukončit bez transportu“, když transport nutný není. Jednotka se pak vrací na základnu.</li>
-                <li><b>Rychlost a provoz</b> měníš nahoře (1×–16×, nízký až špička). Simulace běží i bez otevřeného prohlížeče.</li>
-                <li><b>Skóre</b> roste za ukončené události, transporty a rychlý dojezd. Na konci směny dostaneš report se známkou.</li>
-            </ol>
-            <button class="btn green full-width" data-close-modal="helpModal">Rozumím, hrát</button>
-        </div>
-    </div>
-</div>
-
-<div id="reportModal" class="modal-backdrop">
-    <div class="modal-box">
-        <div class="modal-title">
-            <strong>Report směny</strong>
-            <button data-close-modal="reportModal">×</button>
-        </div>
-        <div class="modal-content-pad" id="reportContent">—</div>
-    </div>
-</div>
-
+<?php declare(strict_types=1); ?><!doctype html>
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dispečink PČR MSK</title><link rel="icon" href="assets/icon.svg">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="assets/css/pcr.css?v=1"></head><body>
+<header>
+ <div class="brand">🚓 <b data-i="title">Dispečink PČR MSK</b><span data-i="subtitle">Operační středisko Policie ČR · Moravskoslezský kraj</span></div>
+ <div class="headinfo" id="headInfo"></div>
+ <div class="headbtns"><button id="langBtn">EN</button><button id="soundBtn">🔊</button>
+ <button id="helpBtn" data-i="help">Nápověda</button><button id="logoutBtn" class="hidden" data-i="logout">Odhlásit</button></div>
+</header>
+<section id="authView" class="center"><div class="card">
+ <h1 data-i="title">Dispečink PČR MSK</h1>
+ <p data-i="intro">Jsi operační důstojník Policie ČR pro Moravskoslezský kraj. Přijímej hovory, vysílej hlídky, lustruj osoby a vozidla, vyhlašuj pátrání a spolupracuj s kolegy podle okresů.</p>
+ <div class="tabs"><button data-tab="login" class="active" data-i="login">Přihlášení</button><button data-tab="register" data-i="register">Registrace</button></div>
+ <form id="loginForm"><label data-i="nickOrEmail">Nick nebo e-mail</label><input name="login" required>
+  <label data-i="password">Heslo</label><input name="password" type="password" required>
+  <button class="primary" data-i="login">Přihlášení</button></form>
+ <form id="registerForm" class="hidden"><label>Nick</label><input name="nick" required minlength="3">
+  <label>E-mail</label><input name="email" type="email" required>
+  <label data-i="password">Heslo</label><input name="password" type="password" required minlength="8">
+  <button class="primary" data-i="register">Registrace</button></form>
+ <form id="verifyForm" class="hidden"><p data-i="verifyInfo">Poslali jsme ti ověřovací kód na e-mail. Zadej ho:</p>
+  <label>E-mail</label><input name="email" type="email" required>
+  <label data-i="code">Kód</label><input name="code" inputmode="numeric" required>
+  <button class="primary" data-i="verify">Ověřit</button>
+  <button type="button" id="resendBtn" data-i="resend">Poslat kód znovu</button></form>
+ <p id="authMsg" class="msg"></p><h3 data-i="leaderboard">Žebříček</h3><div id="leaderboard"></div>
+</div></section>
+<section id="lobbyView" class="center hidden"><div class="card wide">
+ <h2 id="welcome"></h2><div id="profileBox"></div>
+ <h3 data-i="continueShift">Pokračovat v rozehrané směně</h3><div id="myShifts"></div>
+ <h3 data-i="newShift">Nová směna</h3>
+ <form id="createForm" class="grid">
+  <label><span data-i="district">Tvůj okres</span><select name="district" id="districtSel"></select></label>
+  <label><span data-i="season">Roční období</span><select name="season">
+   <option value="spring" data-i="spring">Jaro</option><option value="summer" data-i="summer">Léto</option>
+   <option value="autumn" selected data-i="autumn">Podzim</option><option value="winter" data-i="winter">Zima</option></select></label>
+  <label><span data-i="weatherMode">Počasí</span><select name="weather_mode">
+   <option value="dynamic" data-i="dynamic">Dynamické</option><option value="fixed" data-i="fixed">Pevné</option></select></label>
+  <label><span data-i="weather">Počasí (pevné)</span><select name="weather">
+   <option value="clear" data-i="clear">Jasno</option><option value="rain" data-i="rain">Déšť</option>
+   <option value="storm" data-i="storm">Bouřka</option><option value="snow" data-i="snow">Sníh</option>
+   <option value="ice" data-i="ice">Náledí</option><option value="fog" data-i="fog">Mlha</option></select></label>
+  <label><span data-i="startHour">Začátek směny (hodina)</span><input name="start_hour" type="number" min="0" max="23" value="8"></label>
+  <button class="primary" data-i="startShift">Začít směnu</button></form>
+ <h3 data-i="joinShift">Připojit se ke směně kolegy</h3>
+ <form id="joinForm" class="grid"><label><span data-i="inviteCode">Invite kód</span><input name="invite_code" required></label>
+  <label><span data-i="district">Tvůj okres</span><select name="district" id="districtSel2"></select></label>
+  <button class="primary" data-i="join">Připojit</button></form>
+ <p id="lobbyMsg" class="msg"></p><h3 data-i="leaderboard">Žebříček</h3><div id="leaderboard2"></div>
+</div></section>
+<main id="gameView" class="hidden">
+ <aside id="left">
+  <div class="panel"><h3>📞 <span data-i="calls">Hovory a události</span></h3><div id="incidents"></div></div>
+  <div class="panel"><h3>🚓 <span data-i="units">Jednotky</span></h3>
+   <select id="unitFilter"><option value="">Vše / All</option></select><div id="units"></div></div>
+ </aside>
+ <section id="mapWrap"><div id="map"></div><div id="shiftBar"></div></section>
+ <aside id="right">
+  <div class="panel"><h3 data-i="detail">Detail události</h3><div id="detail"></div></div>
+  <div class="panel"><h3>📻 <span data-i="radio">Rádio</span></h3><div id="radio" class="feed"></div></div>
+  <div class="panel"><h3>💬 <span data-i="chat">Chat operačních</span></h3><div id="chat" class="feed"></div>
+   <form id="chatForm"><input name="message" maxlength="500" placeholder="…"><button>➤</button></form></div>
+  <div class="panel"><h3>👥 <span data-i="players">Operační</span></h3><div id="players"></div></div>
+ </aside>
+</main>
+<div id="modal" class="hidden"><div class="card"><div id="modalBody"></div><button id="modalClose" class="primary">OK</button></div></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="assets/js/i18n.js?v=cz-en-1"></script>
-<script src="assets/js/app.js?v=filters-bot-transport-1"></script>
-<script src="assets/js/safe_ui_extras.js?v=filters-bot-transport-1"></script>
-<script src="assets/js/map3d.js?v=3d-1"></script>
-</body>
-</html>
+<script src="assets/js/pcr.js?v=1"></script>
+</body></html>

@@ -10,6 +10,12 @@ services:
       DB_NAME: ${DB_NAME:-dispecink_izs_msk}
       DB_USER: ${DB_USER:-dispecink}
       DB_PASS: ${DB_PASS:-dispecink}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-dispecink@localhost}
+      SMTP_SECURE: ${SMTP_SECURE:-tls}
     depends_on:
       db:
         condition: service_healthy

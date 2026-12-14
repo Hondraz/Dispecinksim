@@ -9,12 +9,12 @@ $ctx = stream_context_create(['http' => ['timeout' => 10, 'ignore_errors' => tru
 
 // Počkej, až Apache naběhne.
 for ($i = 0; $i < 30; $i++) {
-    if (@file_get_contents($base . '/api/tick.php', false, $ctx) !== false) break;
+    if (@file_get_contents($base . '/api/pcr.php?action=tick_all', false, $ctx) !== false) break;
     sleep(2);
 }
 
 while (true) {
-    foreach (['/api/tick.php', '/api/bot_tick.php', '/api/bot_call_tick.php'] as $path) {
+    foreach (['/api/pcr.php?action=tick_all'] as $path) {
         @file_get_contents($base . $path, false, $ctx);
     }
     sleep($interval);
