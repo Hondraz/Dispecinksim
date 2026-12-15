@@ -1486,6 +1486,7 @@ if ($action==='state') {
     // Trasy jednotek se posílají jen při změně (klient si je pamatuje podle
     // move_start) – dřív šlo každé 3 s 65+ KB, teď poll chodí každou sekundu.
     $known=is_array($b['route_sigs']??null)?$b['route_sigs']:[];
+    $meId=(int)$u['id']; // $u se níže přepíše v cyklu jednotek
     $units=$q('SELECT id,type,callsign,district,lat,lng,move_start,move_end,status,incident_id,pend_status,escort_to,route_json FROM pcr_units WHERE shift_id=? ORDER BY type,callsign');
     foreach($units as &$u){
         $u['lat']=round((float)$u['lat'],6); $u['lng']=round((float)$u['lng'],6);
@@ -1500,14 +1501,14 @@ if ($action==='state') {
       'radio'=>array_reverse($q('SELECT * FROM pcr_radio WHERE shift_id=? ORDER BY id DESC LIMIT 40')),
       'chat'=>array_reverse($q('SELECT * FROM pcr_chat WHERE shift_id=? ORDER BY id DESC LIMIT 30')),
       'support_requests'=>array_map(function($r){$r['detail_json']=null;return $r;},
-        (function() use($pdo,$shiftId,$u){$s=$pdo->prepare(
+        (function() use($pdo,$shiftId,$meId){$s=$pdo->prepare(
           "SELECT r.id,r.incident_id,r.unit_id,r.kind,r.from_nick,r.from_district,r.created_min,
                   i.title,i.title_en,i.city,i.priority,u.callsign,u.type AS unit_type,u.district AS unit_district
            FROM pcr_support_requests r
            JOIN pcr_incidents i ON i.id=r.incident_id
            JOIN pcr_units u ON u.id=r.unit_id
            WHERE r.shift_id=? AND r.to_user_id=? AND r.status='pending' ORDER BY r.id");
-          $s->execute([$shiftId,$u['id']]);return $s->fetchAll();})())]);
+          $s->execute([$shiftId,$meId]);return $s->fetchAll();})())]);
 }
 checkCsrf($b);
 $incidentId=(int)($b['incident_id']??0);
