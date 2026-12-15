@@ -356,7 +356,11 @@ function tickShift(PDO $pdo, array $shift): array {
     $now=time(); $last=strtotime($shift['last_tick']);
     $elapsed=max(0,min(120,$now-$last)); // reálné sekundy, strop proti skoku
     if ($elapsed<1) return $shift;
-    $GLOBALS['osrmBudget']=4; // max 4 nové OSRM trasy na tick a směnu, zbytek počká (cache zdarma)
+    // Rozpočet nových OSRM tras: max 6 za 3 s celkem (cache zdarma),
+    // ať veřejné OSRM nedostává víc, než snese.
+    if (empty($GLOBALS['osrmBudgetAt']) || time()-$GLOBALS['osrmBudgetAt']>=3) {
+        $GLOBALS['osrmBudget']=6; $GLOBALS['osrmBudgetAt']=time();
+    }
     $gm=(float)$shift['game_min'] + $elapsed*(int)$shift['speed']/3; // 1s reálně = speed/3 herních min
     // dynamické počasí občas
     $weather=$shift['weather'];
@@ -567,7 +571,11 @@ if ($action==='leaderboard') {
     out(['ok'=>true,'rows'=>$rows]);
 }
 if ($action==='tick_all') {
-    foreach($pdo->query('SELECT * FROM pcr_shifts WHERE status="active"')->fetchAll() as $sh) tickShift($pdo,$sh);
+    // Jen směny, kde byl hráč nedávno online – opuštěné směny nejedou
+    // donekonečna a nespotřebovávají OSRM trasy.
+    foreach($pdo->query('SELECT s.* FROM pcr_shifts s WHERE s.status="active"
+        AND EXISTS (SELECT 1 FROM pcr_shift_players p WHERE p.shift_id=s.id
+                    AND p.last_seen > NOW() - INTERVAL 10 MINUTE)')->fetchAll() as $sh) tickShift($pdo,$sh);
     out(['ok'=>true]);
 }
 $u=requireUser($pdo);
