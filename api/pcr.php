@@ -425,10 +425,14 @@ function patrolPoint(array $u, float $clat, float $clng): array {
         $pts[]=[round((float)$u['home_lat'] + $km*cos($angle)/111.0, 6),
                 round((float)$u['home_lng'] + $km*sin($angle)/(111.0*cos(deg2rad((float)$u['home_lat']))), 6)];
     }
-    // Nevybírat bod, na kterém hlídka právě stojí.
-    $far=array_values(array_filter($pts, fn($p)=>distKm($clat,$clng,$p[0],$p[1])>0.4));
-    $pool=$far ?: $pts;
-    return $pool[mt_rand(0,count($pool)-1)];
+    // Z hlídkového bodu se hlídka vrací přes své OOP a odtud vyjíždí na
+    // další bod. Trasy jsou pak jen OOP<->bod (6 na stanici, opačný směr
+    // z cache), takže se cache zahřeje za pár minut místo desítek a
+    // hlídky nečekají na OSRM. Vypadá to i reálně: vyjede, projede
+    // obvod, vrátí se na základnu, vyjede jinam.
+    if (distKm($clat,$clng,(float)$u['home_lat'],(float)$u['home_lng'])>0.4)
+        return [(float)$u['home_lat'],(float)$u['home_lng']];
+    return $pts[mt_rand(0,count($pts)-1)];
 }
 function tickShift(PDO $pdo, array $shift, bool $background=false): array {
     if ($shift['status']!=='active') return $shift;
@@ -462,7 +466,11 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
     $units=$s->fetchAll();
     // Náhodné pořadí: když OSRM rozpočet nestačí pro všechny čekající
     // hlídky, střídají se férově místo toho, aby první v DB braly vše.
+    // Čekající výjezdy a návraty mají přednost před hlídkováním.
     shuffle($units);
+    usort($units, fn($a,$b)=>
+        (in_array($b['pend_status']??'',['enroute','returning'],true)?1:0)
+        <=>(in_array($a['pend_status']??'',['enroute','returning'],true)?1:0));
     foreach($units as $u){
         // Čeká na trasu po silnicích: zkus znovu (v rámci OSRM rozpočtu).
         if (!empty($u['pend_lat'])) {
