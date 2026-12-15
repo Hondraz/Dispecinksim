@@ -417,9 +417,10 @@ function tickShift(PDO $pdo, array $shift): array {
             $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,from_lat=?,from_lng=?,move_start=?,move_end=?,route_json=NULL WHERE id=?')
                 ->execute([$lat,$lng,$lat,$lng,$gm,$gm+mt_rand(15,40)/10,$u['id']]);
         } elseif ($u['status']==='patrol' && $gm>=(float)$u['move_end']) {
-            // náhodné hlídkování kolem OOP; vzácně sama narazí na událost
-            // (1/900, aby to nerozbíjelo tempo generátoru hovorů)
-            if (mt_rand(1,900)===1) {
+            // náhodné hlídkování kolem OOP; občas sama narazí na událost
+            // a musí se řešit (1/1500 na hlídkový úsek — při ~72 hlídkách
+            // zhruba jeden nález za pár herních hodin, ne pořád)
+            if (mt_rand(1,1500)===1) {
                 $id=spawnIncident($pdo,$shift);
                 if ($id) radio($pdo,(int)$shift['id'],$u['callsign'],'Při hlídce jsme narazili na událost #'.$id.'.',$gm);
             }
@@ -490,11 +491,13 @@ function tickShift(PDO $pdo, array $shift): array {
         }
         if ($gm-(float)$inc['onscene_min']>=$need) resolveIncident($pdo,$shift,$inc,$gm);
     }
-    // nové hovory: rozumné tempo pro jednoho hráče. Ve dne nová událost
-    // zhruba každých 24–40 herních minut, v noci 45–75 (při rychlosti 1
-    // je 1 herní minuta = 3 reálné sekundy, tedy asi 1,5 min / 3 min
-    // reálně). Více operačních v multiplayeru = o něco častěji. Žádný
-    // strop aktivních událostí — celý kraj jede, jak hovory chodí.
+    // nové hovory: exponenciální (Poissonův proces) interval se stejným
+    // průměrem jako dřív — ve dne 32 herních minut, v noci 60 (při
+    // rychlosti 1 je 1 herní minuta = 3 reálné sekundy). Rozptyl je
+    // velký: občas dlouhé ticho, občas několik událostí krátce po sobě,
+    // žádný pevný rytmus. Více operačních v multiplayeru = o něco
+    // častěji. Žádný strop aktivních událostí — celý kraj jede, jak
+    // hovory chodí.
     if ($gm>=(float)$shift['next_incident_min']) {
         $players=$pdo->prepare('SELECT COUNT(*) FROM pcr_shift_players WHERE shift_id=?');
         $players->execute([$shift['id']]);
@@ -502,7 +505,9 @@ function tickShift(PDO $pdo, array $shift): array {
         spawnIncident($pdo,$shift);
         $hour=((int)floor($gm/60))%24;
         $night=$hour>=22||$hour<6;
-        $gap=($night?mt_rand(45,75):mt_rand(24,40))/(1+0.35*($np-1));
+        $mean=($night?60.0:32.0)/(1+0.35*($np-1));
+        $u=mt_rand(0,mt_getrandmax()-1)/mt_getrandmax(); // [0,1)
+        $gap=-$mean*log(1.0-$u);
         $pdo->prepare('UPDATE pcr_shifts SET next_incident_min=? WHERE id=?')->execute([$gm+$gap,$shift['id']]);
         $shift['next_incident_min']=$gm+$gap;
     }
