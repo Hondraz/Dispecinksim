@@ -493,23 +493,16 @@ function tickShift(PDO $pdo, array $shift): array {
     // nové hovory: rozumné tempo pro jednoho hráče. Ve dne nová událost
     // zhruba každých 24–40 herních minut, v noci 45–75 (při rychlosti 1
     // je 1 herní minuta = 3 reálné sekundy, tedy asi 1,5 min / 3 min
-    // reálně). Více operačních v multiplayeru = o něco častěji, ale strop
-    // aktivních událostí drží frontu zvládnutelnou.
+    // reálně). Více operačních v multiplayeru = o něco častěji. Žádný
+    // strop aktivních událostí — celý kraj jede, jak hovory chodí.
     if ($gm>=(float)$shift['next_incident_min']) {
-        $active=$pdo->prepare('SELECT COUNT(*) FROM pcr_incidents WHERE shift_id=? AND status IN ("incoming","accepted","dispatched","onscene")');
-        $active->execute([$shift['id']]);
         $players=$pdo->prepare('SELECT COUNT(*) FROM pcr_shift_players WHERE shift_id=?');
         $players->execute([$shift['id']]);
         $np=max(1,(int)$players->fetchColumn());
-        $cap=min(16,6+2*($np-1));
-        if ((int)$active->fetchColumn()>=$cap) {
-            $gap=6; // fronta je plná, zkus to znovu za pár herních minut
-        } else {
-            spawnIncident($pdo,$shift);
-            $hour=((int)floor($gm/60))%24;
-            $night=$hour>=22||$hour<6;
-            $gap=($night?mt_rand(45,75):mt_rand(24,40))/(1+0.35*($np-1));
-        }
+        spawnIncident($pdo,$shift);
+        $hour=((int)floor($gm/60))%24;
+        $night=$hour>=22||$hour<6;
+        $gap=($night?mt_rand(45,75):mt_rand(24,40))/(1+0.35*($np-1));
         $pdo->prepare('UPDATE pcr_shifts SET next_incident_min=? WHERE id=?')->execute([$gm+$gap,$shift['id']]);
         $shift['next_incident_min']=$gm+$gap;
     }
