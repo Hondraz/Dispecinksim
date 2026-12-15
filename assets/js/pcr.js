@@ -22,7 +22,7 @@ dispatch:'Dispatch',check:'Check (lustration)',search:'Declare search',transfer:
 endShift:'End shift',leave:'Leave shift',score:'Score',resolved:'Resolved',invite:'Invite',speed:'Speed',
 tutorial:'<h2>How to play</h2><ol><li>Click an incoming call and accept it.</li><li>Dispatch a free patrol from the detail. OOP patrols otherwise patrol their area.</li><li>When a patrol asks for a check, click Check. For hit-and-run, copy the plate from the witness image.</li><li>After a positive check you can declare a search – the target moves on the map and witnesses may spot it.</li><li>There is only one SWAT team in the region; dog handlers and detectives are shared. Request ambulance/fire by button, they depart from real bases.</li><li>In multiplayer everyone owns a district and incidents can be transferred. End the shift anytime for a report.</li></ol>'}};
 let lang=localStorage.getItem('pcr-lang')||((navigator.language||'cs').startsWith('cs')||(navigator.language||'').startsWith('sk')?'cs':'en');
-let csrf='',user=null,shiftId=null,state=null,selIncident=null,map=null,mapReady=false,lastRadio=0,lastCall=0,sound=localStorage.getItem('pcr-sound')!=='0';
+let csrf='',user=null,shiftId=null,state=null,stateAt=0,selIncident=null,map=null,mapReady=false,lastRadio=0,lastCall=0,sound=localStorage.getItem('pcr-sound')!=='0';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function t(k){return I[lang][k]||k}
@@ -93,11 +93,20 @@ function initMap(){if(map||typeof maplibregl==='undefined')return;
   // při pollu se jen aktualizují data, nic se nemaže ani znovu nevytváří,
   // takže značky při zoomu neblikají ani neposkakují.
   const empty={type:'FeatureCollection',features:[]};
+  map.addSource('routes',{type:'geojson',data:empty});
   map.addSource('units',{type:'geojson',data:empty});
   map.addSource('incidents',{type:'geojson',data:empty});
   map.addSource('targets',{type:'geojson',data:empty});
   const unitColor=['match',['get','type'],...Object.entries(unitColors).flat(),'#ffffff'];
   const prioColor=['match',['get','priority'],1,prioColors[1],2,prioColors[2],3,prioColors[3],4,prioColors[4],'#666666'];
+  map.addLayer({id:'routes-patrol',type:'line',source:'routes',
+    filter:['==',['get','kind'],'patrol'],
+    layout:{'line-cap':'round','line-join':'round'},
+    paint:{'line-color':'#ffd400','line-width':1.5,'line-opacity':0.22}});
+  map.addLayer({id:'routes-active',type:'line',source:'routes',
+    filter:['==',['get','kind'],'active'],
+    layout:{'line-cap':'round','line-join':'round'},
+    paint:{'line-color':'#ffd400','line-width':3.5,'line-opacity':0.9}});
   map.addLayer({id:'incidents-halo',type:'circle',source:'incidents',paint:{
    'circle-radius':16,'circle-color':prioColor,'circle-opacity':.3,'circle-stroke-width':0}});
   map.addLayer({id:'units-circle',type:'circle',source:'units',paint:{
@@ -142,7 +151,7 @@ function initMap(){if(map||typeof maplibregl==='undefined')return;
   requestAnimationFrame(pulse);});}
 function fmtTime(gm){const h=Math.floor(gm/60)%24,m=Math.floor(gm%60);return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')}
 async function poll(){if(!shiftId)return;const j=await api('state&shift_id='+shiftId,{},'GET');
- if(j.ok){const prevRadio=lastRadio,prevCall=lastCall;state=j;
+ if(j.ok){const prevRadio=lastRadio,prevCall=lastCall;state=j;stateAt=performance.now();prepareRoutes();
   const radios=j.radio||[];if(radios.length){const mx=Math.max(...radios.map(r=>+r.id));
    if(prevRadio&&mx>prevRadio){const fresh=radios.filter(r=>+r.id>prevRadio);
     if(fresh.some(r=>r.kind==='call'))callRing();else radioBeep();}
@@ -172,7 +181,7 @@ function render(){if(!state)return;const s=state.shift;
  renderDetail();renderMap();}
 window.copyInvite=()=>{navigator.clipboard?.writeText(location.origin+location.pathname+'?invite='+state.shift.invite_code)};
 window.kick=async id=>{await api('kick',{shift_id:shiftId,user_id:id});pollOnce()};
-async function pollOnce(){const j=await api('state&shift_id='+shiftId,{},'GET');if(j.ok){state=j;render()}}
+async function pollOnce(){const j=await api('state&shift_id='+shiftId,{},'GET');if(j.ok){state=j;stateAt=performance.now();prepareRoutes();render()}}
 window.endShift=async()=>{if(!confirm(t('endShift')+'?'))return;const j=await api('end_shift',{shift_id:shiftId});
  if(j.report)showModal(`<h2>🏁 ${t('score')}: ${j.report.score} · ${j.report.grade}</h2><p>${t('resolved')}: ${j.report.resolved}</p>`+
   j.report.players.map(p=>`<div>${esc(p.district)}: ${p.score} (${p.resolved} ✓)</div>`).join(''));
@@ -218,14 +227,63 @@ window.doCheck=async id=>{const j=await api('check',{shift_id:shiftId,incident_i
 window.media=async(id,v)=>{await api('media',{shift_id:shiftId,incident_id:id,statement:v});pollOnce()};
 window.transfer=async id=>{await api('transfer',{shift_id:shiftId,incident_id:id,to_user_id:+$('#transferSel').value});pollOnce()};
 $('#chatForm').onsubmit=async e=>{e.preventDefault();await api('chat',{shift_id:shiftId,message:e.target.message.value});e.target.reset();pollOnce()};
+// Značky jsou GeoJSON vrstvy vytvořené jednou v initMap. Při pollu i při
+// plynulé animaci se mění jen data přes setData – vrstvy ani DOM markery se
+// nikdy nevytvářejí znovu, takže značky přesně drží zeměpisnou polohu při
+// zoomu i posunu mapy, bez driftu a blikání.
+function parseRoute(json){try{const pts=JSON.parse(json||'null');
+ if(!Array.isArray(pts)||pts.length<2)return null;
+ const cum=[0];let total=0;
+ for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i];
+  const dx=(b[0]-a[0])*71.7,dy=(b[1]-a[1])*111.2; // km, šířka MSK
+  total+=Math.hypot(dx,dy);cum.push(total);}
+ return total>0?{pts,cum,total}:null;}catch(e){return null}}
+function prepareRoutes(){if(!state)return;
+ (state.units||[]).forEach(u=>{u._route=parseRoute(u.route_json)});
+ (state.incidents||[]).forEach(i=>{i._troute=parseRoute(i.target_route_json)});}
+// Aktuální herní čas dopočítaný mezi polli (1 reálná s = speed/3 herních min).
+function currentGm(){if(!state)return 0;
+ const extra=Math.min(6,(performance.now()-stateAt)/1000)*(+state.shift.speed)/3;
+ return +state.shift.game_min+extra;}
+function routeCoord(route,start,end,gm,fallback){
+ if(!route||!(end>start))return fallback;
+ const f=Math.max(0,Math.min(1,(gm-start)/(end-start)));
+ const target=f*route.total;let i=1;
+ while(i<route.cum.length-1&&route.cum[i]<target)i++;
+ const seg=route.cum[i]-route.cum[i-1]||1e-9;
+ const g=Math.max(0,Math.min(1,(target-route.cum[i-1])/seg));
+ const a=route.pts[i-1],b=route.pts[i];
+ return [a[0]+(b[0]-a[0])*g,a[1]+(b[1]-a[1])*g];}
+// Zbývající úsek trasy od aktuální polohy k cíli (žlutá čára na mapě).
+function remainingRoute(route,start,end,gm){
+ if(!route||!(end>start)||gm>=end)return null;
+ const f=Math.max(0,Math.min(1,(gm-start)/(end-start)));
+ const target=f*route.total;let i=1;
+ while(i<route.cum.length-1&&route.cum[i]<target)i++;
+ const seg=route.cum[i]-route.cum[i-1]||1e-9;
+ const g=Math.max(0,Math.min(1,(target-route.cum[i-1])/seg));
+ const a=route.pts[i-1],b=route.pts[i];
+ const cur=[a[0]+(b[0]-a[0])*g,a[1]+(b[1]-a[1])*g];
+ return [cur].concat(route.pts.slice(i));}
 function renderMap(){if(!map||!mapReady||!state)return;
- const pt=(lng,lat,properties)=>({type:'Feature',geometry:{type:'Point',coordinates:[+lng,+lat]},properties});
+ const gm=currentGm();
+ const pt=(coord,properties)=>({type:'Feature',geometry:{type:'Point',coordinates:coord},properties});
+ map.getSource('routes').setData({type:'FeatureCollection',features:(state.units||[])
+  .map(u=>{const coords=remainingRoute(u._route,+u.move_start,+u.move_end,gm);
+   return coords&&coords.length>=2?{type:'Feature',geometry:{type:'LineString',coordinates:coords},
+    properties:{id:+u.id,kind:u.status==='patrol'?'patrol':'active'}}:null;})
+  .filter(Boolean)});
  map.getSource('units').setData({type:'FeatureCollection',features:(state.units||[]).map(u=>
-  pt(u.lng,u.lat,{id:+u.id,type:u.type,callsign:u.callsign,status:u.status,
-   short:u.callsign.split(' ').slice(0,2).join(' ')}))});
+  pt(routeCoord(u._route,+u.move_start,+u.move_end,gm,[+u.lng,+u.lat]),
+   {id:+u.id,type:u.type,callsign:u.callsign,status:u.status,
+    short:u.callsign.split(' ').slice(0,2).join(' ')}))});
  map.getSource('incidents').setData({type:'FeatureCollection',features:(state.incidents||[]).map(i=>
-  pt(i.lng,i.lat,{id:+i.id,title:i.title,city:i.city,priority:+i.priority}))});
+  pt([+i.lng,+i.lat],{id:+i.id,title:i.title,city:i.city,priority:+i.priority}))});
  map.getSource('targets').setData({type:'FeatureCollection',features:(state.incidents||[])
   .filter(i=>i.search_active==1&&i.target_lat)
-  .map(i=>pt(i.target_lng,i.target_lat,{id:+i.id,title:i.title,city:i.city,priority:+i.priority}))});}
+  .map(i=>pt(routeCoord(i._troute,+i.target_move_start,+i.target_move_end,gm,[+i.target_lng,+i.target_lat]),
+   {id:+i.id,title:i.title,city:i.city,priority:+i.priority}))});}
+// Plynulý pohyb po trase mezi polli (jen setData, žádné nové vrstvy).
+(function animateMap(){requestAnimationFrame(animateMap);
+ if(map&&mapReady&&state&&shiftId)renderMap();})();
 $('#soundBtn').textContent=sound?'🔊':'🔇';applyLang();boot();

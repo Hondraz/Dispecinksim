@@ -24,6 +24,29 @@ A full web-based police dispatch game in the style of *112 Operator*, set in the
 - 🔊 Radio beep and incoming-call ring (WebAudio, mutable), text radio/calls, tutorial, **CZ/EN switcher**
 - 🏁 Long shifts, end anytime, shift report with grade
 
+## 🚓 Forces by population
+
+All 43 real district departments (OOP) of the Police of the Czech Republic in the Moravian-Silesian Region (per policie.gov.cz; police stations are not OOP and are not included), with patrol counts scaled by city population — 72 OOP patrols in total:
+
+| City | Population (approx.) | OOP departments | Patrols |
+|---|---:|---:|---:|
+| Ostrava | 283,000 | 10 (Hrabůvka, Mariánské Hory, Ostrava-střed, Poruba 1, Poruba 2, Přívoz, Slezská Ostrava, Vítkovice, Zábřeh, Vratimov) | 10 × 2 = 20 |
+| Havířov | 69,000 | 2 (Havířov 1, Havířov 3) | 2 × 2 = 4 |
+| Opava | 55,000 | 1 | 4 |
+| Frýdek-Místek | 53,000 | 1 | 4 |
+| Karviná | 51,000 | 2 (Karviná 1, Karviná 7) | 2 × 2 = 4 |
+| Třinec | 34,000 | 1 | 3 |
+| Orlová | 28,000 | 1 | 2 |
+| Nový Jičín, Krnov, Český Těšín | ~23,000 each | 1 each | 2 each |
+| Kopřivnice | 21,000 | 1 | 2 |
+| Bohumín | 20,000 | 1 | 2 |
+| Bruntál | 16,000 | 1 | 2 |
+| Hlučín, Frenštát p. R., Frýdlant n. O., Studénka, Příbor, Bílovec, Rýmařov, Odry, Petřvald, Vítkov, Fulnek, Jablunkov, Vrbno p. P., Těrlicko, Brušperk, Kravaře, Město Albrechtice, Velké Heraltice, Nošovice | 1,000–14,000 | 1 each | 1 each |
+
+Plus per district: traffic police + public-order unit (6 districts), **one SWAT team for the whole region**, 3 dog handlers and 4 detective teams (shared). Station data with population and patrol counts: [`data/pcr_msk_stanice.csv`](data/pcr_msk_stanice.csv).
+
+Units always drive **on roads** (OSRM routing, cached in the database) — never in a straight line. If a route cannot be fetched, the unit waits in place and retries, and the radio says so. Speeds: patrol 32 km/h, OOP response 55, traffic 65, public-order 55, SWAT 85, dog handlers/detectives 60, ambulance 70, fire 60; bad weather slows arrivals. Game time runs at 20× by default (1 game minute = 3 real seconds), adjustable in the UI.
+
 ## 🚀 Self-host (Docker)
 
 ```bash
@@ -37,7 +60,7 @@ One container only: the image bundles MariaDB, game data lives in the `/config` 
 
 ## 🛠️ Manual install
 
-PHP 8.3 + MariaDB/MySQL: copy `db.example.php` to `db.php`, fill in database credentials, run migrations `migrations/000` → `070` in order, set SMTP environment variables, then serve the folder with any PHP web server.
+PHP 8.3 + MariaDB/MySQL: copy `db.example.php` to `db.php`, fill in database credentials, run migrations `migrations/000` → `080` in order, set SMTP environment variables, then serve the folder with any PHP web server.
 
 ## 📄 License
 
@@ -64,6 +87,29 @@ Plná webová hra dispečinku Policie ČR na styl *112 Operator* pro Moravskosle
 - 🗺️ 3D mapa (MapLibre GL + OpenFreeMap, 3D budovy a terén), jednotky jako barevné tečky s volacím znakem, pulzující události
 - 🔊 Pípnutí rádia a zvonění hovoru (WebAudio, vypínatelné), textové rádio a hovory, tutoriál, **přepínač CZ/EN**
 - 🏁 Dlouhé směny, konec kdykoliv, report se známkou
+
+## 🚓 Síly podle počtu obyvatel
+
+Všech 43 reálných obvodních oddělení (OOP) Policie ČR v Moravskoslezském kraji (dle policie.gov.cz; policejní stanice nejsou OOP a nejsou zahrnuty), počty hlídek podle počtu obyvatel měst — celkem 72 hlídek OOP:
+
+| Město | Obyvatel (cca) | OOP | Hlídek |
+|---|---:|---:|---:|
+| Ostrava | 283 000 | 10 (Hrabůvka, Mariánské Hory, Ostrava-střed, Poruba 1, Poruba 2, Přívoz, Slezská Ostrava, Vítkovice, Zábřeh, Vratimov) | 10 × 2 = 20 |
+| Havířov | 69 000 | 2 (Havířov 1, Havířov 3) | 2 × 2 = 4 |
+| Opava | 55 000 | 1 | 4 |
+| Frýdek-Místek | 53 000 | 1 | 4 |
+| Karviná | 51 000 | 2 (Karviná 1, Karviná 7) | 2 × 2 = 4 |
+| Třinec | 34 000 | 1 | 3 |
+| Orlová | 28 000 | 1 | 2 |
+| Nový Jičín, Krnov, Český Těšín | po ~23 000 | po 1 | po 2 |
+| Kopřivnice | 21 000 | 1 | 2 |
+| Bohumín | 20 000 | 1 | 2 |
+| Bruntál | 16 000 | 1 | 2 |
+| Hlučín, Frenštát p. R., Frýdlant n. O., Studénka, Příbor, Bílovec, Rýmařov, Odry, Petřvald, Vítkov, Fulnek, Jablunkov, Vrbno p. P., Těrlicko, Brušperk, Kravaře, Město Albrechtice, Velké Heraltice, Nošovice | 1 000–14 000 | po 1 | po 1 |
+
+K tomu podle okresů dopravka + pořádková (6 okresů), **zásahovka jen 1 pro celý kraj**, 3 psovodi a 4 týmy kriminalistů (sdílení). Data stanic s obyvateli a počty hlídek: [`data/pcr_msk_stanice.csv`](data/pcr_msk_stanice.csv).
+
+Jednotky jezdí vždy **po cestách** (OSRM routing, cache v databázi) — nikdy přímkou. Když trasu získat nejde, jednotka čeká na místě, zkouší to znovu a rádio to řekne. Rychlosti: hlídkování 32 km/h, výjezd OOP 55, dopravka 65, pořádková 55, zásahovka 85, psovodi/kriminalisté 60, ZZS 70, HZS 60; špatné počasí dojezd prodlužuje. Herní čas běží výchoze 20× (1 herní minuta = 3 reálné sekundy), v UI lze zrychlit.
 
 ## 🚀 Vlastní nasazení (Docker)
 

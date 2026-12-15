@@ -55,7 +55,9 @@ function districtForCity(string $city): string {
       'Frýdek-Místek'=>'Frýdek-Místek','Frýdek Místek'=>'Frýdek-Místek','Třinec'=>'Frýdek-Místek','Frenštát pod Radhoštěm'=>'Nový Jičín',
       'Frenštát p. R.'=>'Nový Jičín','Frýdlant nad Ostravicí'=>'Frýdek-Místek','Jablunkov'=>'Frýdek-Místek','Nošovice'=>'Frýdek-Místek',
       'Nový Jičín'=>'Nový Jičín','Studénka'=>'Nový Jičín','Fulnek'=>'Nový Jičín','Odry'=>'Nový Jičín','Bílovec'=>'Nový Jičín','Kopřivnice'=>'Nový Jičín','Mošnov'=>'Nový Jičín',
-      'Bruntál'=>'Bruntál','Krnov'=>'Bruntál','Rýmařov'=>'Bruntál','Vrbno pod Pradědem'=>'Bruntál','Město Albrechtice'=>'Bruntál'];
+      'Bruntál'=>'Bruntál','Krnov'=>'Bruntál','Rýmařov'=>'Bruntál','Vrbno pod Pradědem'=>'Bruntál','Město Albrechtice'=>'Bruntál',
+      'Vratimov'=>'Ostrava','Petřvald'=>'Karviná','Těrlicko'=>'Karviná','Brušperk'=>'Frýdek-Místek','Nošovice'=>'Frýdek-Místek',
+      'Příbor'=>'Nový Jičín','Kravaře'=>'Opava','Velké Heraltice'=>'Opava'];
     return $map[$city] ?? 'Ostrava';
 }
 function readCsv(string $file): array {
@@ -68,20 +70,133 @@ function distKm(float $a,float $b,float $c,float $d): float {
     $x=deg2rad($c-$a); $y=deg2rad($d-$b); $h=sin($x/2)**2+cos(deg2rad($a))*cos(deg2rad($c))*sin($y/2)**2;
     return 6371*2*asin(min(1,sqrt($h)));
 }
-function travelMin(float $km, string $type): float { $speed = $type==='zasahovka'?75:55; return max(2, $km/$speed*60*1.35); }
+// Rychlosti v km/h po silnici. Hlídkování pomalu, výjezd rychleji,
+// zásahovka nejrychlejší. Počasí dojezd prodlužuje.
+function unitSpeedKmh(string $type, string $status): float {
+    if ($status === 'patrol') return 32;
+    if ($status === 'returning') return 45;
+    return ['oop'=>55,'dopravka'=>65,'poradkova'=>55,'zasahovka'=>85,
+            'psovod'=>60,'kriminaliste'=>60,'zzs'=>70,'hzs'=>60][$type] ?? 55;
+}
+function weatherFactor(string $weather): float {
+    return ['clear'=>1.0,'rain'=>1.15,'storm'=>1.3,'snow'=>1.4,'ice'=>1.45,'fog'=>1.25][$weather] ?? 1.0;
+}
+function travelMin(float $km, string $type, string $status='enroute', string $weather='clear'): float {
+    return max(0.8, $km / unitSpeedKmh($type, $status) * 60 * weatherFactor($weather));
+}
+
+// ---------- trasy po silnicích (OSRM) ----------
+// Jednotka NIKDY nejede přímkou. Když trasu získat nejde (OSRM nedostupné
+// i po opakování na záložním endpointu), jednotka zůstane stát, cíl se
+// uloží jako pending a tick to zkouší znovu; hráč to vidí v rádiu.
+$GLOBALS['osrmBudget'] = 2;      // nových OSRM dotazů na jeden tick (cache se nepočítá)
+$GLOBALS['routeError'] = null;   // 'budget' = počkat na další tick, 'fail' = OSRM selhalo
+function routeCacheKey(float $flat,float $flng,float $tlat,float $tlng): string {
+    return sprintf('%.3f,%.3f>%.3f,%.3f', $flat, $flng, $tlat, $tlng);
+}
+// Zjednodušení geometrie (Douglas-Peucker), ať trasa v DB/state není obří.
+function simplifyRoute(array $pts, float $tol): array {
+    $n = count($pts); if ($n <= 2) return $pts;
+    $keep = array_fill(0, $n, false); $keep[0] = $keep[$n-1] = true;
+    $stack = [[0, $n-1]];
+    while ($stack) {
+        [$a, $b] = array_pop($stack);
+        if ($b <= $a + 1) continue;
+        [$ax, $ay] = $pts[$a]; [$bx, $by] = $pts[$b];
+        $dx = $bx - $ax; $dy = $by - $ay; $len = hypot($dx, $dy) ?: 1e-9;
+        $maxD = 0; $maxI = -1;
+        for ($i = $a + 1; $i < $b; $i++) {
+            $d = abs($dy * $pts[$i][0] - $dx * $pts[$i][1] + $bx * $ay - $by * $ax) / $len;
+            if ($d > $maxD) { $maxD = $d; $maxI = $i; }
+        }
+        if ($maxI > 0 && $maxD > $tol) { $keep[$maxI] = true; $stack[] = [$a, $maxI]; $stack[] = [$maxI, $b]; }
+    }
+    $out = [];
+    foreach ($pts as $i => $pt) if ($keep[$i]) $out[] = [round($pt[0], 6), round($pt[1], 6)];
+    return $out;
+}
+// Vrátí ['points'=>[[lng,lat],...], 'km'=>float] nebo null (viz $GLOBALS['routeError']).
+function fetchRoute(PDO $pdo, float $flat, float $flng, float $tlat, float $tlng, bool $priority=false): ?array {
+    $GLOBALS['routeError'] = null;
+    $key = routeCacheKey($flat, $flng, $tlat, $tlng);
+    try {
+        $s = $pdo->prepare('SELECT route_json,distance_km FROM pcr_route_cache WHERE cache_key=?');
+        $s->execute([$key]);
+        if ($row = $s->fetch()) {
+            $pts = json_decode($row['route_json'], true);
+            if (is_array($pts) && count($pts) >= 2) return ['points'=>$pts, 'km'=>(float)$row['distance_km']];
+        }
+    } catch (Throwable $e) { /* cache tabulka může chybět před migrací 080 */ }
+    if (!$priority && $GLOBALS['osrmBudget'] <= 0) { $GLOBALS['routeError'] = 'budget'; return null; }
+    $GLOBALS['osrmBudget']--;
+    $coords = sprintf('%.6f,%.6f;%.6f,%.6f', $flng, $flat, $tlng, $tlat);
+    $endpoints = ['https://router.project-osrm.org/route/v1/driving/',
+                  'https://routing.openstreetmap.de/routed-car/route/v1/driving/'];
+    foreach ($endpoints as $base) {
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $ctx = stream_context_create(['http' => ['timeout' => 5, 'ignore_errors' => true,
+                'header' => "User-Agent: DispecinkPCR-MSK/1.0 (open-source dispatch game)\r\n"]]);
+            $raw = @file_get_contents($base . $coords . '?overview=full&geometries=geojson', false, $ctx);
+            if ($raw === false) continue;
+            $j = json_decode($raw, true);
+            $r = $j['routes'][0] ?? null;
+            if (($j['code'] ?? '') !== 'Ok' || !$r || empty($r['geometry']['coordinates'])) continue;
+            $pts = $r['geometry']['coordinates'];
+            $tol = 0.00012; // ~13 m
+            $simple = simplifyRoute($pts, $tol);
+            while (count($simple) > 250 && $tol < 0.01) { $tol *= 2; $simple = simplifyRoute($pts, $tol); }
+            $km = max(0.05, (float)$r['distance'] / 1000);
+            try {
+                $pdo->prepare('INSERT IGNORE INTO pcr_route_cache(cache_key,route_json,distance_km) VALUES(?,?,?)')
+                    ->execute([$key, json_encode($simple), $km]);
+            } catch (Throwable $e) { /* bez cache to taky jede */ }
+            return ['points'=>$simple, 'km'=>$km];
+        }
+    }
+    $GLOBALS['routeError'] = 'fail';
+    return null;
+}
+// Pozice na trase podle uplynulého herního času (po délce trasy, ne přímkou).
+function routePos(array $pts, float $f): array {
+    $n = count($pts);
+    if ($n === 0) return [0.0, 0.0];
+    if ($f <= 0) return [(float)$pts[0][1], (float)$pts[0][0]];
+    if ($f >= 1) return [(float)$pts[$n-1][1], (float)$pts[$n-1][0]];
+    $seg = []; $total = 0.0;
+    for ($i = 1; $i < $n; $i++) {
+        $d = distKm((float)$pts[$i-1][1], (float)$pts[$i-1][0], (float)$pts[$i][1], (float)$pts[$i][0]);
+        $seg[] = $d; $total += $d;
+    }
+    if ($total <= 0) return [(float)$pts[0][1], (float)$pts[0][0]];
+    $target = $f * $total; $acc = 0.0;
+    foreach ($seg as $i => $d) {
+        if ($acc + $d >= $target) {
+            $g = $d > 0 ? ($target - $acc) / $d : 0;
+            return [(float)$pts[$i][1] + ((float)$pts[$i+1][1] - (float)$pts[$i][1]) * $g,
+                    (float)$pts[$i][0] + ((float)$pts[$i+1][0] - (float)$pts[$i][0]) * $g];
+        }
+        $acc += $d;
+    }
+    return [(float)$pts[$n-1][1], (float)$pts[$n-1][0]];
+}
 
 // ---------- seed jednotek ----------
 function seedUnits(PDO $pdo, int $shiftId, float $gm): void {
     $stations = readCsv(__DIR__.'/../data/pcr_msk_stanice.csv');
     $ins = $pdo->prepare('INSERT INTO pcr_units(shift_id,type,callsign,district,home_name,home_lat,home_lng,lat,lng,from_lat,from_lng,to_lat,to_lng,move_start,move_end,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
     $add = function(string $type,string $callsign,string $district,string $home,float $lat,float $lng,string $status) use ($ins,$shiftId,$gm) {
-        $ins->execute([$shiftId,$type,$callsign,$district,$home,$lat,$lng,$lat,$lng,$lat,$lng,$lat,$lng,$gm,$gm,$status]);
+        // Hlídkování se rozjíždí postupně (rozptyl 0-9 herních minut), ať se
+        // trasy z OSRM nehledají pro všechny hlídky naráz.
+        $start = $status === 'patrol' ? $gm + mt_rand(0, 90) / 10 : $gm;
+        $ins->execute([$shiftId,$type,$callsign,$district,$home,$lat,$lng,$lat,$lng,$lat,$lng,$lat,$lng,$start,$start,$status]);
     };
-    $n=0;
+    // Počty hlídek OOP podle počtu obyvatel města (sloupec hlidek v CSV,
+    // tabulka v README): Ostrava 10 stanic × 2, Frýdek-Místek 4,
+    // Havířov/Karviná/Opava 3-4, střední města 2, malá 1.
     foreach ($stations as $s) {
         $lat=(float)$s['lat']; $lng=(float)$s['lng']; $d=districtForCity($s['mesto']);
-        $count = ($d==='Ostrava') ? 2 : 1;
-        for ($i=1;$i<=$count;$i++) { $n++; $add('oop', 'Hlídka '.$s['nazev'].' '.$i, $d, $s['nazev'], $lat, $lng, 'patrol'); }
+        $count = max(1, (int)($s['hlidek'] ?? 1));
+        for ($i=1;$i<=$count;$i++) $add('oop', 'Hlídka '.$s['nazev'].' '.$i, $d, $s['nazev'], $lat, $lng, 'patrol');
     }
     $hq = ['Ostrava'=>[49.8407,18.2892],'Opava'=>[49.9335,17.8958],'Karviná'=>[49.8679,18.5317],
            'Frýdek-Místek'=>[49.6859,18.3481],'Nový Jičín'=>[49.5978,18.0062],'Bruntál'=>[49.9864,17.4659]];
@@ -177,22 +292,64 @@ function spawnIncident(PDO $pdo, array $shift, bool $force=false): ?int {
 
 // ---------- simulace ----------
 function unitPos(array $u, float $gm): array {
-    if ($gm >= (float)$u['move_end'] || (float)$u['move_end'] <= (float)$u['move_start']) return [(float)$u['to_lat'],(float)$u['to_lng']];
+    if ($gm >= (float)$u['move_end'] || (float)$u['move_end'] <= (float)$u['move_start'])
+        return [(float)$u['to_lat'],(float)$u['to_lng']];
     $f=($gm-(float)$u['move_start'])/((float)$u['move_end']-(float)$u['move_start']);
-    return [(float)$u['from_lat']+((float)$u['to_lat']-(float)$u['from_lat'])*$f,
-            (float)$u['from_lng']+((float)$u['to_lng']-(float)$u['from_lng'])*$f];
+    // Pohyb výhradně po uložené silniční trase. Bez trasy jednotka stojí
+    // na místě (čeká na trasu), nikdy nejede přímkou.
+    if (!empty($u['route_json'])) {
+        $pts=json_decode($u['route_json'],true);
+        if (is_array($pts) && count($pts)>=2) return routePos($pts,$f);
+    }
+    return [(float)$u['from_lat'],(float)$u['from_lng']];
 }
-function moveUnit(PDO $pdo, array $u, float $lat,float $lng,float $gm,string $status,?int $incident): void {
+// Pošle jednotku po silnicích. Vrátí ['km'=>..,'eta_min'=>..] nebo null,
+// když trasu teď získat nejde – jednotka zůstane stát, cíl se uloží jako
+// pending a tick to zkouší znovu. $priority = hráčův výjezd/podpora/návrat
+// (nepočítá se do OSRM rozpočtu ticku, selhání se hlásí v rádiu).
+function moveUnit(PDO $pdo, array $u, float $lat,float $lng,float $gm,string $status,?int $incident,
+                  string $weather='clear', bool $priority=true): ?array {
     [$clat,$clng]=unitPos($u,$gm);
-    $eta=$gm+travelMin(distKm($clat,$clng,$lat,$lng),$u['type']);
-    $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,from_lat=?,from_lng=?,to_lat=?,to_lng=?,move_start=?,move_end=?,status=?,incident_id=? WHERE id=?')
-        ->execute([$clat,$clng,$clat,$clng,$lat,$lng,$gm,$eta,$status,$incident,$u['id']]);
+    if (distKm($clat,$clng,$lat,$lng) < 0.03) {
+        $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,from_lat=?,from_lng=?,to_lat=?,to_lng=?,move_start=?,move_end=?,status=?,incident_id=?,route_json=NULL,route_km=0,pend_lat=NULL,pend_lng=NULL,pend_status=NULL,pend_incident_id=NULL WHERE id=?')
+            ->execute([$lat,$lng,$lat,$lng,$lat,$lng,$gm,$gm,$status,$incident,$u['id']]);
+        return ['km'=>0.0,'eta_min'=>0.0];
+    }
+    $route=fetchRoute($pdo,$clat,$clng,$lat,$lng,$priority);
+    if (!$route) {
+        $alreadyPending = !empty($u['pend_lat'])
+            && abs((float)$u['pend_lat']-$lat)<1e-6 && abs((float)$u['pend_lng']-$lng)<1e-6;
+        // Zastavit na aktuální pozici (konec dosavadního pohybu = tady).
+        $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,from_lat=?,from_lng=?,to_lat=?,to_lng=?,move_start=?,move_end=?,route_json=NULL,pend_lat=?,pend_lng=?,pend_status=?,pend_incident_id=? WHERE id=?')
+            ->execute([$clat,$clng,$clat,$clng,$clat,$clng,$gm,$gm,$lat,$lng,$status,$incident,$u['id']]);
+        if ($priority && !$alreadyPending && $GLOBALS['routeError']==='fail')
+            radio($pdo,(int)$u['shift_id'],$u['callsign'],
+                'Trasu po silnicích se nepodařilo získat (navigace nedostupná), čekáme na místě a zkoušíme znovu.',$gm);
+        return null;
+    }
+    $etaMin=travelMin($route['km'],$u['type'],$status,$weather);
+    $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,from_lat=?,from_lng=?,to_lat=?,to_lng=?,move_start=?,move_end=?,status=?,incident_id=?,route_json=?,route_km=?,pend_lat=NULL,pend_lng=NULL,pend_status=NULL,pend_incident_id=NULL WHERE id=?')
+        ->execute([$clat,$clng,$clat,$clng,$lat,$lng,$gm,$gm+$etaMin,$status,$incident,
+                   json_encode($route['points']),$route['km'],$u['id']]);
+    return ['km'=>$route['km'],'eta_min'=>$etaMin];
+}
+// Hlídkové body kolem OOP: pevná sada 6 bodů (deterministická podle domova),
+// aby se trasy daly cacheovat a OSRM se nevolalo pořád dokola.
+function patrolPoint(array $u): array {
+    $seed=crc32($u['home_name'].'|'.$u['home_lat'].'|'.$u['home_lng']);
+    $i=mt_rand(0,5);
+    $angle=deg2rad(($seed % 360) + $i*60 + mt_rand(-18,18));
+    $km=0.7 + (($seed >> ($i*3)) % 14) / 10; // 0,7–2,0 km od OOP
+    $lat=(float)$u['home_lat'] + $km*cos($angle)/111.0;
+    $lng=(float)$u['home_lng'] + $km*sin($angle)/(111.0*cos(deg2rad((float)$u['home_lat'])));
+    return [$lat,$lng];
 }
 function tickShift(PDO $pdo, array $shift): array {
     if ($shift['status']!=='active') return $shift;
     $now=time(); $last=strtotime($shift['last_tick']);
     $elapsed=max(0,min(120,$now-$last)); // reálné sekundy, strop proti skoku
     if ($elapsed<1) return $shift;
+    $GLOBALS['osrmBudget']=2; // max 2 nové OSRM trasy na tick, zbytek počká (cache zdarma)
     $gm=(float)$shift['game_min'] + $elapsed*(int)$shift['speed']/3; // 1s reálně = speed/3 herních min
     // dynamické počasí občas
     $weather=$shift['weather'];
@@ -206,6 +363,25 @@ function tickShift(PDO $pdo, array $shift): array {
     // jednotky: dojezd, hlídkování, návrat
     $s=$pdo->prepare('SELECT * FROM pcr_units WHERE shift_id=?'); $s->execute([$shift['id']]);
     foreach($s->fetchAll() as $u){
+        // Čeká na trasu po silnicích: zkus znovu (v rámci OSRM rozpočtu).
+        if (!empty($u['pend_lat'])) {
+            $ok=moveUnit($pdo,$u,(float)$u['pend_lat'],(float)$u['pend_lng'],$gm,
+                         $u['pend_status'] ?: 'patrol',
+                         $u['pend_incident_id'] ? (int)$u['pend_incident_id'] : null,
+                         $weather,false);
+            if ($ok && ($u['pend_status'] ?? '')==='enroute')
+                radio($pdo,(int)$shift['id'],$u['callsign'],'Trasa získána, vyrážíme po silnicích na událost #'.$u['pend_incident_id'].'.',$gm);
+            continue;
+        }
+        // Starý pohyb bez trasy (před aktualizací): přeplánuj po silnicích,
+        // jinak jednotka stojí – přímkou se nejede.
+        if (empty($u['route_json']) && in_array($u['status'],['enroute','returning','patrol'],true)
+            && (float)$u['move_end']>$gm
+            && distKm((float)$u['from_lat'],(float)$u['from_lng'],(float)$u['to_lat'],(float)$u['to_lng'])>0.03) {
+            moveUnit($pdo,$u,(float)$u['to_lat'],(float)$u['to_lng'],$gm,$u['status'],
+                     $u['incident_id'] ? (int)$u['incident_id'] : null,$weather,false);
+            continue;
+        }
         [$lat,$lng]=unitPos($u,$gm);
         if ($gm>=(float)$u['move_end'] && $u['status']==='enroute') {
             $pdo->prepare("UPDATE pcr_units SET lat=?,lng=?,status='onscene' WHERE id=?")->execute([$lat,$lng,$u['id']]);
@@ -231,8 +407,12 @@ function tickShift(PDO $pdo, array $shift): array {
                 $id=spawnIncident($pdo,$shift);
                 if ($id) radio($pdo,(int)$shift['id'],$u['callsign'],'Při hlídce jsme narazili na událost #'.$id.'.',$gm);
             }
-            $tlat=(float)$u['home_lat']+mt_rand(-250,250)/10000; $tlng=(float)$u['home_lng']+mt_rand(-350,350)/10000;
-            moveUnit($pdo,$u,$tlat,$tlng,$gm,'patrol',null);
+            [$tlat,$tlng]=patrolPoint($u);
+            // Když je OSRM rozpočet ticku vyčerpaný, hlídka chvíli počká
+            // na místě a trasu si vezme v dalším ticku (z cache většinou hned).
+            if (!moveUnit($pdo,$u,$tlat,$tlng,$gm,'patrol',null,$weather,false)
+                && $GLOBALS['routeError']==='budget')
+                $pdo->prepare('UPDATE pcr_units SET move_end=? WHERE id=?')->execute([$gm+0.4,$u['id']]);
         } else {
             $pdo->prepare('UPDATE pcr_units SET lat=?,lng=? WHERE id=?')->execute([$lat,$lng,$u['id']]);
         }
@@ -241,14 +421,38 @@ function tickShift(PDO $pdo, array $shift): array {
     $s=$pdo->prepare('SELECT * FROM pcr_incidents WHERE shift_id=? AND search_active=1 AND status NOT IN ("resolved","closed")');
     $s->execute([$shift['id']]);
     foreach($s->fetchAll() as $inc){
-        if ($gm-(float)$inc['target_move_min']>3) {
-            $tlat=(float)$inc['target_lat']+mt_rand(-180,180)/10000; $tlng=(float)$inc['target_lng']+mt_rand(-260,260)/10000;
-            $pdo->prepare('UPDATE pcr_incidents SET target_lat=?,target_lng=?,target_move_min=? WHERE id=?')->execute([$tlat,$tlng,$gm,$inc['id']]);
-            if (mt_rand(1,100)<=22) radio($pdo,(int)$shift['id'],'Svědek','Zahlédl jsem hledané vozidlo/osobu z události #'.$inc['id'].' v okolí '.$inc['city'].'.',$gm,'call');
-            // jednotky jedoucí na pátrání přesměruj
-            $q=$pdo->prepare("SELECT * FROM pcr_units WHERE shift_id=? AND incident_id=? AND status='enroute'");
-            $q->execute([$shift['id'],$inc['id']]);
-            foreach($q->fetchAll() as $u) moveUnit($pdo,$u,$tlat,$tlng,$gm,'enroute',(int)$inc['id']);
+        // Cíl jede po silnicích po uložené trase; pozici dopočítáváme z času.
+        $moving=false;
+        if (!empty($inc['target_route_json']) && (float)$inc['target_move_end']>$gm
+            && (float)$inc['target_move_end']>(float)$inc['target_move_start']) {
+            $pts=json_decode($inc['target_route_json'],true);
+            if (is_array($pts) && count($pts)>=2) {
+                $f=($gm-(float)$inc['target_move_start'])/((float)$inc['target_move_end']-(float)$inc['target_move_start']);
+                [$tlat,$tlng]=routePos($pts,$f);
+                $pdo->prepare('UPDATE pcr_incidents SET target_lat=?,target_lng=? WHERE id=?')
+                    ->execute([$tlat,$tlng,$inc['id']]);
+                $inc['target_lat']=$tlat; $inc['target_lng']=$tlng; $moving=true;
+            }
+        }
+        if (!$moving && $gm-(float)$inc['target_move_min']>1) {
+            // Nový úsek útěku po silnicích. Bez trasy cíl stojí a zkouší se
+            // znovu v dalším ticku – přímkou nejede ani pachatel.
+            $dlat=(float)$inc['target_lat']+mt_rand(-180,180)/10000;
+            $dlng=(float)$inc['target_lng']+mt_rand(-260,260)/10000;
+            $route=fetchRoute($pdo,(float)$inc['target_lat'],(float)$inc['target_lng'],$dlat,$dlng,false);
+            $pdo->prepare('UPDATE pcr_incidents SET target_move_min=? WHERE id=?')->execute([$gm,$inc['id']]);
+            if ($route) {
+                $etaMin=max(1.0,$route['km']/45*60*weatherFactor($weather));
+                $pdo->prepare('UPDATE pcr_incidents SET target_route_json=?,target_from_lat=?,target_from_lng=?,target_to_lat=?,target_to_lng=?,target_move_start=?,target_move_end=? WHERE id=?')
+                    ->execute([json_encode($route['points']),(float)$inc['target_lat'],(float)$inc['target_lng'],
+                               $dlat,$dlng,$gm,$gm+$etaMin,$inc['id']]);
+                if (mt_rand(1,100)<=22) radio($pdo,(int)$shift['id'],'Svědek','Zahlédl jsem hledané vozidlo/osobu z události #'.$inc['id'].' v okolí '.$inc['city'].'.',$gm,'call');
+                // jednotky jedoucí na pátrání přesměruj na aktuální pozici cíle
+                $q=$pdo->prepare("SELECT * FROM pcr_units WHERE shift_id=? AND incident_id=? AND status='enroute'");
+                $q->execute([$shift['id'],$inc['id']]);
+                foreach($q->fetchAll() as $u)
+                    moveUnit($pdo,$u,(float)$inc['target_lat'],(float)$inc['target_lng'],$gm,'enroute',(int)$inc['id'],$weather,false);
+            }
         }
     }
     // vyřešení událostí na místě
@@ -289,7 +493,7 @@ function resolveIncident(PDO $pdo, array $shift, array $inc, float $gm): void {
         ->execute([$pts,$shift['id'],$inc['owner_id']]);
     radio($pdo,(int)$shift['id'],'Operační středisko','Událost #'.$inc['id'].' ('.$inc['title'].') vyřešena. +'.$pts.' bodů.',$gm);
     $s=$pdo->prepare('SELECT * FROM pcr_units WHERE incident_id=?'); $s->execute([$inc['id']]);
-    foreach($s->fetchAll() as $u) moveUnit($pdo,$u,(float)$u['home_lat'],(float)$u['home_lng'],$gm,'returning',null);
+    foreach($s->fetchAll() as $u) moveUnit($pdo,$u,(float)$u['home_lat'],(float)$u['home_lng'],$gm,'returning',null,$shift['weather'] ?? 'clear',false);
 }
 function getShift(PDO $pdo,int $id): ?array { $s=$pdo->prepare('SELECT * FROM pcr_shifts WHERE id=?'); $s->execute([$id]); return $s->fetch()?:null; }
 function requirePlayer(PDO $pdo,int $shiftId,int $userId): array {
@@ -379,7 +583,9 @@ if ($action==='create_shift') {
     do { $code=strtoupper(substr(bin2hex(random_bytes(4)),0,6));
          $s=$pdo->prepare('SELECT COUNT(*) FROM pcr_shifts WHERE invite_code=?'); $s->execute([$code]); } while($s->fetchColumn());
     $gm=$startHour*60;
-    $pdo->prepare('INSERT INTO pcr_shifts(host_id,invite_code,season,weather_mode,weather,game_min,next_incident_min) VALUES(?,?,?,?,?,?,?)')
+    // Rychlost 1 = 1 herní minuta za 3 reálné sekundy (20×), aby dojezdy
+    // po silnicích vypadaly přirozeně; hráč si může zrychlit v UI.
+    $pdo->prepare('INSERT INTO pcr_shifts(host_id,invite_code,season,weather_mode,weather,game_min,speed,next_incident_min) VALUES(?,?,?,?,?,?,1,?)')
         ->execute([$u['id'],$code,$season,$wmode,$weather,$gm,$gm+1]);
     $id=(int)$pdo->lastInsertId();
     $pdo->prepare('INSERT INTO pcr_shift_players(shift_id,user_id,district,is_host) VALUES(?,?,?,1)')->execute([$id,$u['id'],$district]);
@@ -439,9 +645,13 @@ if ($action==='dispatch') { $i=$getIncident(); $unitId=(int)($b['unit_id']??0);
     if(in_array($unit['status'],['enroute','onscene'],true)) out(['ok'=>false,'error'=>'unit_busy'],409);
     $tlat=$i['search_active']?(float)$i['target_lat']:(float)$i['lat'];
     $tlng=$i['search_active']?(float)$i['target_lng']:(float)$i['lng'];
-    moveUnit($pdo,$unit,$tlat,$tlng,$gm,'enroute',$incidentId);
+    $res=moveUnit($pdo,$unit,$tlat,$tlng,$gm,'enroute',$incidentId,$shift['weather'],true);
+    if (!$res) out(['ok'=>true,'waiting_route'=>true,
+        'message'=>'Trasu po silnicích se nepodařilo získat, hlídka čeká na místě a zkouší to znovu.']);
     $pdo->prepare('UPDATE pcr_incidents SET status=IF(status="incoming","dispatched",status) WHERE id=?')->execute([$incidentId]);
-    radio($pdo,$shiftId,$u['nick'],$unit['callsign'].' vyslána na událost #'.$incidentId.'.',$gm); out(['ok'=>true]); }
+    radio($pdo,$shiftId,$u['nick'],$unit['callsign'].' vyslána na událost #'.$incidentId
+        .' (po silnici '.number_format($res['km'],1,',',' ').' km, dojezd cca '.max(1,(int)round($res['eta_min'])).' min).',$gm);
+    out(['ok'=>true,'route_km'=>$res['km'],'eta_min'=>$res['eta_min']]); }
 if ($action==='support') { $i=$getIncident(); $kind=($b['kind']??'')==='HZS'?'HZS':'ZZS';
     // nejbližší reálná základna ZZS/HZS z dat
     $best=null;$bestD=1e9;
@@ -456,10 +666,12 @@ if ($action==='support') { $i=$getIncident(); $kind=($b['kind']??'')==='HZS'?'HZ
         ->execute([$shiftId,strtolower($kind),$best['name'],$i['district'],$best['name'],$best['lat'],$best['lng'],$best['lat'],$best['lng'],$best['lat'],$best['lng'],$best['lat'],$best['lng'],$gm,$gm,'idle',$incidentId]);
     $uid2=(int)$pdo->lastInsertId();
     $s=$pdo->prepare('SELECT * FROM pcr_units WHERE id=?');$s->execute([$uid2]);$unit=$s->fetch();
-    moveUnit($pdo,$unit,(float)$i['lat'],(float)$i['lng'],$gm,'enroute',$incidentId);
+    $res=moveUnit($pdo,$unit,(float)$i['lat'],(float)$i['lng'],$gm,'enroute',$incidentId,$shift['weather'],true);
     $pdo->prepare('UPDATE pcr_incidents SET support_sent=1 WHERE id=?')->execute([$incidentId]);
-    radio($pdo,$shiftId,$u['nick'],'Vyžádána podpora '.$kind.': '.$best['name'].' vyjíždí na událost #'.$incidentId.'.',$gm);
-    out(['ok'=>true,'unit'=>$best['name']]); }
+    radio($pdo,$shiftId,$u['nick'],'Vyžádána podpora '.$kind.': '.$best['name']
+        .($res ? ' vyjíždí po silnici na událost #'.$incidentId.' (dojezd cca '.max(1,(int)round($res['eta_min'])).' min).'
+               : ' čeká na trasu po silnicích na událost #'.$incidentId.'.'),$gm);
+    out(['ok'=>true,'unit'=>$best['name'],'waiting_route'=>!$res]); }
 if ($action==='check') { $i=$getIncident(); $query=strtoupper(trim((string)($b['query']??'')));
     $plate=strtoupper(str_replace(' ','',(string)$i['plate'])); $q=str_replace(' ','',$query);
     $personMatch=$i['person'] && mb_stripos($query,explode(' ',$i['person'])[1]??$i['person'])!==false;
@@ -475,8 +687,8 @@ if ($action==='check') { $i=$getIncident(); $query=strtoupper(trim((string)($b['
     out(['ok'=>true,'result'=>$result,'label'=>$labels[$result]]); }
 if ($action==='search_declare') { $i=$getIncident();
     if(!$i['checked']) out(['ok'=>false,'error'=>'check_first'],422);
-    $pdo->prepare('UPDATE pcr_incidents SET search_active=1,target_lat=?,target_lng=?,target_move_min=?,status="accepted" WHERE id=?')
-        ->execute([(float)$i['lat']+mt_rand(-200,200)/10000,(float)$i['lng']+mt_rand(-300,300)/10000,$gm,$incidentId]);
+    $pdo->prepare('UPDATE pcr_incidents SET search_active=1,target_lat=?,target_lng=?,target_move_min=?,target_route_json=NULL,target_move_start=0,target_move_end=0,status="accepted" WHERE id=?')
+        ->execute([(float)$i['lat'],(float)$i['lng'],$gm-2,$incidentId]);
     radio($pdo,$shiftId,$u['nick'],'Vyhlašuji pátrání k události #'.$incidentId.' ('.($i['plate']?:$i['person']).'). Všechny hlídky pozor!',$gm);
     out(['ok'=>true]); }
 if ($action==='transfer') { $i=$getIncident(); $to=(int)($b['to_user_id']??0);

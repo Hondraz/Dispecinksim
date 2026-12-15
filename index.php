@@ -67,5 +67,5 @@
 </main>
 <div id="modal" class="hidden"><div class="card"><div id="modalBody"></div><button id="modalClose" class="primary">OK</button></div></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="assets/js/pcr.js?v=5"></script>
+<script src="assets/js/pcr.js?v=6"></script>
 </body></html>

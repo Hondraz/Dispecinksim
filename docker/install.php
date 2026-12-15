@@ -31,13 +31,12 @@ if (!$pdo) {
 
 $exists = $pdo->query("SHOW TABLES LIKE 'disp_mesta'")->fetchColumn();
 $pcr = $pdo->query("SHOW TABLES LIKE 'pcr_users'")->fetchColumn();
-if ($exists && $pcr) {
-    fwrite(STDOUT, "Databáze už je nainstalovaná, migrace přeskakuji.\n");
-    exit(0);
-}
-// Stará instalace: doběhne jen nová migrace 070. Nová instalace: všechny.
-$migrations = $exists ? [__DIR__ . '/../migrations/070_pcr_game.php']
-                      : glob(__DIR__ . '/../migrations/[0-9]*.php');
+// Nainstalovaná DB: doběhnou jen idempotentní migrace nové hry (070, 080),
+// aby aktualizace image přidala nové sloupce a data hráčů zůstala.
+$migrations = ($exists && $pcr)
+    ? [__DIR__ . '/../migrations/080_road_routes.php']
+    : ($exists ? [__DIR__ . '/../migrations/070_pcr_game.php', __DIR__ . '/../migrations/080_road_routes.php']
+               : glob(__DIR__ . '/../migrations/[0-9]*.php'));
 sort($migrations);
 foreach ($migrations as $file) {
     $label = basename($file);
