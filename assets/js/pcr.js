@@ -23,6 +23,11 @@ endShift:'End shift',leave:'Leave shift',score:'Score',resolved:'Resolved',invit
 tutorial:'<h2>How to play</h2><ol><li>Click an incoming call and accept it.</li><li>Dispatch a free patrol from the detail. OOP patrols otherwise patrol their area.</li><li>When a patrol asks for a check, click Check. For hit-and-run, copy the plate from the witness image.</li><li>After a positive check you can declare a search – the target moves on the map and witnesses may spot it.</li><li>There is only one SWAT team in the region; dog handlers and detectives are shared. Request ambulance/fire by button, they depart from real bases.</li><li>In multiplayer everyone owns a district and incidents can be transferred. End the shift anytime for a report.</li></ol>'}};
 let lang=localStorage.getItem('pcr-lang')||((navigator.language||'cs').startsWith('cs')||(navigator.language||'').startsWith('sk')?'cs':'en');
 let csrf='',user=null,shiftId=null,state=null,stateAt=0,selIncident=null,map=null,mapReady=false,lastRadio=0,lastCall=0,sound=localStorage.getItem('pcr-sound')!=='0';
+// Když hráč pracuje s ovládáním v detailu (otevřený seznam hlídek, psaní
+// lustrace), poll detail nepřekresluje – jinak by se nabídka každé 3 s zavřela
+// a výběr/fokus by se ztratil. Volby se navíc pamatují i mezi překresleními.
+let detailHold=false,detailChoice={incident:null,dispatch:'',transfer:'',check:''};
+let shiftBarSig='',unitFilterSig='';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function t(k){return I[lang][k]||k}
@@ -37,7 +42,7 @@ let AC=null;function beep(f=880,d=.09,type='sine',g=.05){if(!sound)return;try{AC
 function radioBeep(){beep(1240,.07,'square',.03);setTimeout(()=>beep(1240,.07,'square',.03),110)}
 function callRing(){[0,220,440].forEach(x=>setTimeout(()=>beep(660,.16,'sine',.06),x))}
 $('#soundBtn').onclick=()=>{sound=!sound;localStorage.setItem('pcr-sound',sound?'1':'0');$('#soundBtn').textContent=sound?'🔊':'🔇';if(sound)radioBeep()};
-$('#langBtn').onclick=()=>{lang=lang==='cs'?'en':'cs';applyLang();render()};
+$('#langBtn').onclick=()=>{lang=lang==='cs'?'en':'cs';detailHold=false;applyLang();render()};
 $('#helpBtn').onclick=()=>showModal(t('tutorial'));
 $('#modalClose').onclick=()=>$('#modal').classList.add('hidden');
 function showModal(html){$('#modalBody').innerHTML=html;$('#modal').classList.remove('hidden')}
@@ -161,17 +166,26 @@ async function poll(){if(!shiftId)return;const j=await api('state&shift_id='+shi
 function render(){if(!state)return;const s=state.shift;
  $('#headInfo').innerHTML=`<span>🕐 <b>${fmtTime(+s.game_min)}</b></span><span>${esc(s.season)} · ${esc(s.weather)}</span>
   <span>${t('score')} <b>${s.score}</b></span><span>${t('resolved')} <b>${s.resolved}</b></span><span>${t('invite')} <b>${esc(s.invite_code)}</b></span>`;
- $('#shiftBar').innerHTML=`<span>👮 ${esc(state.me.district)}</span><label>${t('speed')} <select id="speedSel">${[1,2,4,8,16].map(v=>`<option ${+s.speed===v?'selected':''}>${v}</option>`).join('')}</select></label>
+ // Lištu směny překresli jen při změně a nikdy, když v ní má hráč fokus
+ // (otevřený výběr rychlosti by se při pollu zavřel).
+ const sbSig=[state.me.district,s.speed,state.me.is_host,lang].join('|');
+ if(sbSig!==shiftBarSig&&!$('#shiftBar').contains(document.activeElement)){
+  shiftBarSig=sbSig;
+  $('#shiftBar').innerHTML=`<span>👮 ${esc(state.me.district)}</span><label>${t('speed')} <select id="speedSel">${[1,2,4,8,16].map(v=>`<option ${+s.speed===v?'selected':''}>${v}</option>`).join('')}</select></label>
   <button class="small" onclick="copyInvite()">🔗 ${t('invite')}</button>
   <button class="small warn" onclick="endShift()">${state.me.is_host==1?t('endShift'):t('leave')}</button>`;
- $('#speedSel').onchange=e=>api('set_speed',{shift_id:shiftId,speed:+e.target.value});
+  $('#speedSel').onchange=e=>api('set_speed',{shift_id:shiftId,speed:+e.target.value});}
  const inc=state.incidents||[];
  $('#incidents').innerHTML=inc.map(i=>`<div class="inc p${i.priority} ${selIncident==i.id?'sel':''}" onclick="selectIncident(${i.id})">
    <b>#${i.id} ${esc(i.title)}</b> <span class="badge ${i.status==='incoming'?'red':''}">${esc(i.status)}</span>
    <small>${esc(i.city)} · ${esc(i.district)} · P${i.priority}${i.search_active==1?' · 🔎':''}${i.media_state==='pending'?' · 🎤':''}</small></div>`).join('')||'—';
  const types=[...new Set((state.units||[]).map(u=>u.type))];
  const f=$('#unitFilter');const cur=f.value;
- f.innerHTML='<option value="">Vše / All</option>'+types.map(x=>`<option value="${x}" ${cur===x?'selected':''}>${unitNames[x]||x}</option>`).join('');
+ // Filtr jednotek překresli jen při změně typů a ne při otevřené nabídce.
+ const ufSig=types.join(',');
+ if(ufSig!==unitFilterSig&&document.activeElement!==f){
+  unitFilterSig=ufSig;
+  f.innerHTML='<option value="">Vše / All</option>'+types.map(x=>`<option value="${x}" ${cur===x?'selected':''}>${unitNames[x]||x}</option>`).join('');}
  $('#units').innerHTML=(state.units||[]).filter(u=>!cur||u.type===cur).map(u=>
   `<div class="unit"><span><span class="dot" style="background:${unitColors[u.type]}"></span>${esc(u.callsign)}</span><small>${esc(u.status)}</small></div>`).join('');
  $('#radio').innerHTML=(state.radio||[]).map(r=>`<div><b>${fmtTime(+r.game_min)} ${esc(r.sender)}:</b> ${esc(r.message)}</div>`).join('');
@@ -186,7 +200,7 @@ window.endShift=async()=>{if(!confirm(t('endShift')+'?'))return;const j=await ap
  if(j.report)showModal(`<h2>🏁 ${t('score')}: ${j.report.score} · ${j.report.grade}</h2><p>${t('resolved')}: ${j.report.resolved}</p>`+
   j.report.players.map(p=>`<div>${esc(p.district)}: ${p.score} (${p.resolved} ✓)</div>`).join(''));
  shiftId=null;const m=await api('me',{},'GET');user=m.user;showLobby();};
-window.selectIncident=id=>{selIncident=id;render();
+window.selectIncident=id=>{selIncident=id;detailHold=false;render();
  const i=(state.incidents||[]).find(x=>x.id==id);
  if(i&&map)map.flyTo({center:[+i.lng,+i.lat],zoom:11.5,pitch:35,duration:900});};
 function carSvg(i){const colors={'modré':'#2563eb','červené':'#dc2626','černé':'#111827','stříbrné':'#9ca3af','bílé':'#f8fafc'};
@@ -196,9 +210,26 @@ function carSvg(i){const colors={'modré':'#2563eb','červené':'#dc2626','čern
  <rect x="112" y="26" width="48" height="16" fill="#bae6fd"/><circle cx="65" cy="78" r="15" fill="#111"/><circle cx="200" cy="78" r="15" fill="#111"/>
  <rect x="92" y="82" width="76" height="20" rx="3" fill="#fff"/><text x="130" y="97" text-anchor="middle" font-size="15" font-weight="bold" fill="#111">${esc(i.plate||'')}</text></svg>
  <div>${esc(i.car_color||'')} ${esc(i.car_model||'')}</div></div>`}
+// Vzdálenost vzdušnou čarou v km mezi dvěma body [lng,lat].
+function distKm(a,b){const R=6371,dLat=(b[1]-a[1])*Math.PI/180,dLng=(b[0]-a[0])*Math.PI/180;
+ const h=Math.sin(dLat/2)**2+Math.cos(a[1]*Math.PI/180)*Math.cos(b[1]*Math.PI/180)*Math.sin(dLng/2)**2;
+ return 2*R*Math.asin(Math.min(1,Math.sqrt(h)));}
+function fmtDist(km){if(km<1)return Math.round(km*1000)+' m';
+ return km.toLocaleString(lang==='cs'?'cs-CZ':'en-GB',{minimumFractionDigits:1,maximumFractionDigits:1})+' km';}
 function renderDetail(){const i=(state?.incidents||[]).find(x=>x.id==selIncident);
- if(!i){$('#detail').innerHTML='—';return}
- const free=(state.units||[]).filter(u=>['patrol','idle','returning'].includes(u.status));
+ if(!i){detailHold=false;$('#detail').innerHTML='—';return}
+ // Hráč má otevřený seznam / píše lustraci: detail nech být, poll ho
+ // nepřekreslí, nabídka zůstane otevřená a výběr i fokus zachované.
+ if(detailHold&&detailChoice.incident==i.id&&$('#dispatchSel'))return;
+ if(detailChoice.incident!=i.id)detailChoice={incident:i.id,dispatch:'',transfer:'',check:''};
+ const gm=currentGm();
+ const target=(i.search_active==1&&i.target_lat)
+  ?routeCoord(i._troute,+i.target_move_start,+i.target_move_end,gm,[+i.target_lng,+i.target_lat])
+  :[+i.lng,+i.lat];
+ // Volné jednotky seřazené od nejbližší, se vzdáleností vzdušnou čarou.
+ const free=(state.units||[]).filter(u=>['patrol','idle','returning'].includes(u.status))
+  .map(u=>({u,d:distKm(routeCoord(u._route,+u.move_start,+u.move_end,gm,[+u.lng,+u.lat]),target)}))
+  .sort((a,b)=>a.d-b.d);
  const assigned=(state.units||[]).filter(u=>u.incident_id==i.id);
  $('#detail').innerHTML=`<b>#${i.id} ${esc(i.title)}</b> <span class="badge">P${i.priority}</span><span class="badge">${esc(i.status)}</span>
   <p>${esc(i.description)}</p><p>📍 ${esc(i.city)} · ${esc(i.district)}</p>
@@ -206,26 +237,42 @@ function renderDetail(){const i=(state?.incidents||[]).find(x=>x.id==selIncident
   ${assigned.length?`<p>🚓 ${assigned.map(u=>esc(u.callsign)).join(', ')}</p>`:''}
   ${i.status==='incoming'?`<button class="small good" onclick="act('accept',${i.id})">${t('accept')}</button>
    <button class="small warn" onclick="act('close_fake',${i.id})">${t('fake')}</button>`:''}
-  <label>${t('dispatch')}</label><select id="dispatchSel">${free.map(u=>`<option value="${u.id}">${esc(u.callsign)} (${unitNames[u.type]||u.type}, ${esc(u.district)})</option>`).join('')}</select>
+  <label>${t('dispatch')}</label><select id="dispatchSel">${free.map(({u,d})=>`<option value="${u.id}" ${String(u.id)===detailChoice.dispatch?'selected':''}>${fmtDist(d)} · ${esc(u.callsign)} (${unitNames[u.type]||u.type}, ${esc(u.district)})</option>`).join('')}</select>
   <button class="small" onclick="dispatchUnit(${i.id})">${t('dispatch')}</button>
   <div style="margin-top:8px"><button class="small" onclick="support(${i.id},'ZZS')">🚑 ZZS</button>
   <button class="small" onclick="support(${i.id},'HZS')">🚒 HZS</button></div>
-  <label>${t('check')} (SPZ / jméno)</label><input id="checkQ" placeholder="${i.plate&&i.type!=='hitrun'?esc(i.plate):(i.person?esc(i.person):'1AB 2345')}">
+  <label>${t('check')} (SPZ / jméno)</label><input id="checkQ" value="${esc(detailChoice.check)}" placeholder="${i.plate&&i.type!=='hitrun'?esc(i.plate):(i.person?esc(i.person):'1AB 2345')}">
   <button class="small" onclick="doCheck(${i.id})">${t('check')}</button>
   ${i.checked==1&&!i.search_active?`<button class="small warn" onclick="act('search_declare',${i.id})">🔎 ${t('search')}</button>`:''}
   ${i.media_state==='pending'?`<div style="margin-top:8px">🎤 <button class="small good" onclick="media(${i.id},1)">${t('media')}</button>
    <button class="small" onclick="media(${i.id},0)">${t('mediaNo')}</button></div>`:''}
   <label>${t('transfer')}</label><select id="transferSel">${(state.players||[]).filter(p=>p.user_id!=state.me.user_id)
-    .map(p=>`<option value="${p.user_id}">${esc(p.nick)} · ${esc(p.district)}</option>`).join('')}</select>
-  <button class="small" onclick="transfer(${i.id})">${t('transfer')}</button>`;}
-window.act=async(a,id)=>{const j=await api(a,{shift_id:shiftId,incident_id:id});if(!j.ok)alert(j.message||j.error);pollOnce()};
-window.dispatchUnit=async id=>{const j=await api('dispatch',{shift_id:shiftId,incident_id:id,unit_id:+$('#dispatchSel').value});
+    .map(p=>`<option value="${p.user_id}" ${String(p.user_id)===detailChoice.transfer?'selected':''}>${esc(p.nick)} · ${esc(p.district)}</option>`).join('')}</select>
+  <button class="small" onclick="transfer(${i.id})">${t('transfer')}</button>`;
+ // Dokud hráč s ovládáním pracuje (otevřená nabídka, psaní), detail se
+ // při pollu nepřekresluje. Volby si pamatujeme i pro další překreslení.
+ [$('#dispatchSel'),$('#transferSel'),$('#checkQ')].filter(Boolean).forEach(el=>{
+  const remember=()=>{if(el.id==='dispatchSel')detailChoice.dispatch=el.value;
+   else if(el.id==='transferSel')detailChoice.transfer=el.value;
+   else detailChoice.check=el.value;};
+  el.addEventListener('focus',()=>{detailHold=true;remember();});
+  el.addEventListener('pointerdown',()=>{detailHold=true;});
+  el.addEventListener('input',remember);
+  el.addEventListener('change',remember);
+  el.addEventListener('keydown',e=>{if(e.key==='Escape')detailHold=false;});
+  el.addEventListener('blur',()=>{remember();
+   // Uvolni až po dokončení kliku na tlačítko, ať se detail nepřekreslí
+   // pod rukou; další poll už ho aktualizuje normálně.
+   setTimeout(()=>{if(!$('#detail').contains(document.activeElement))detailHold=false;},0);});
+ });}
+window.act=async(a,id)=>{detailHold=false;const j=await api(a,{shift_id:shiftId,incident_id:id});if(!j.ok)alert(j.message||j.error);pollOnce()};
+window.dispatchUnit=async id=>{detailHold=false;const j=await api('dispatch',{shift_id:shiftId,incident_id:id,unit_id:+$('#dispatchSel').value});
  if(!j.ok)alert(j.error);pollOnce()};
-window.support=async(id,kind)=>{const j=await api('support',{shift_id:shiftId,incident_id:id,kind});if(!j.ok)alert(j.error);pollOnce()};
-window.doCheck=async id=>{const j=await api('check',{shift_id:shiftId,incident_id:id,query:$('#checkQ').value});
+window.support=async(id,kind)=>{detailHold=false;const j=await api('support',{shift_id:shiftId,incident_id:id,kind});if(!j.ok)alert(j.error);pollOnce()};
+window.doCheck=async id=>{detailHold=false;const j=await api('check',{shift_id:shiftId,incident_id:id,query:$('#checkQ').value});
  alert(j.label||j.result||j.error);pollOnce()};
-window.media=async(id,v)=>{await api('media',{shift_id:shiftId,incident_id:id,statement:v});pollOnce()};
-window.transfer=async id=>{await api('transfer',{shift_id:shiftId,incident_id:id,to_user_id:+$('#transferSel').value});pollOnce()};
+window.media=async(id,v)=>{detailHold=false;await api('media',{shift_id:shiftId,incident_id:id,statement:v});pollOnce()};
+window.transfer=async id=>{detailHold=false;await api('transfer',{shift_id:shiftId,incident_id:id,to_user_id:+$('#transferSel').value});pollOnce()};
 $('#chatForm').onsubmit=async e=>{e.preventDefault();await api('chat',{shift_id:shiftId,message:e.target.message.value});e.target.reset();pollOnce()};
 // Značky jsou GeoJSON vrstvy vytvořené jednou v initMap. Při pollu i při
 // plynulé animaci se mění jen data přes setData – vrstvy ani DOM markery se

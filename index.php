@@ -2,7 +2,7 @@
 <html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dispečink PČR MSK</title><link rel="icon" href="assets/icon.svg">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="assets/css/pcr.css?v=3"></head><body>
+<link rel="stylesheet" href="assets/css/pcr.css?v=4"></head><body>
 <header>
  <div class="brand">🚓 <b data-i="title">Dispečink PČR MSK</b><span data-i="subtitle">Operační středisko Policie ČR · Moravskoslezský kraj</span></div>
  <div class="headinfo" id="headInfo"></div>
@@ -58,14 +58,14 @@
  </aside>
  <section id="mapWrap"><div id="map"></div><div id="shiftBar"></div></section>
  <aside id="right">
-  <div class="panel"><h3 data-i="detail">Detail události</h3><div id="detail"></div></div>
-  <div class="panel"><h3>📻 <span data-i="radio">Rádio</span></h3><div id="radio" class="feed"></div></div>
-  <div class="panel"><h3>💬 <span data-i="chat">Chat operačních</span></h3><div id="chat" class="feed"></div>
+  <div class="panel detail-panel"><h3 data-i="detail">Detail události</h3><div id="detail"></div></div>
+  <div class="panel radio-panel"><h3>📻 <span data-i="radio">Rádio</span></h3><div id="radio" class="feed"></div></div>
+  <div class="panel chat-panel"><h3>💬 <span data-i="chat">Chat operačních</span></h3><div id="chat" class="feed"></div>
    <form id="chatForm"><input name="message" maxlength="500" placeholder="…"><button>➤</button></form></div>
-  <div class="panel"><h3>👥 <span data-i="players">Operační</span></h3><div id="players"></div></div>
+  <div class="panel players-panel"><h3>👥 <span data-i="players">Operační</span></h3><div id="players"></div></div>
  </aside>
 </main>
 <div id="modal" class="hidden"><div class="card"><div id="modalBody"></div><button id="modalClose" class="primary">OK</button></div></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="assets/js/pcr.js?v=6"></script>
+<script src="assets/js/pcr.js?v=7"></script>
 </body></html>

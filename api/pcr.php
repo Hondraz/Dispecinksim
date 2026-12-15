@@ -417,8 +417,9 @@ function tickShift(PDO $pdo, array $shift): array {
             $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,from_lat=?,from_lng=?,move_start=?,move_end=?,route_json=NULL WHERE id=?')
                 ->execute([$lat,$lng,$lat,$lng,$gm,$gm+mt_rand(15,40)/10,$u['id']]);
         } elseif ($u['status']==='patrol' && $gm>=(float)$u['move_end']) {
-            // náhodné hlídkování kolem OOP; občas sama narazí na událost
-            if (mt_rand(1,300)===1) {
+            // náhodné hlídkování kolem OOP; vzácně sama narazí na událost
+            // (1/900, aby to nerozbíjelo tempo generátoru hovorů)
+            if (mt_rand(1,900)===1) {
                 $id=spawnIncident($pdo,$shift);
                 if ($id) radio($pdo,(int)$shift['id'],$u['callsign'],'Při hlídce jsme narazili na událost #'.$id.'.',$gm);
             }
@@ -489,12 +490,26 @@ function tickShift(PDO $pdo, array $shift): array {
         }
         if ($gm-(float)$inc['onscene_min']>=$need) resolveIncident($pdo,$shift,$inc,$gm);
     }
-    // nové hovory
+    // nové hovory: rozumné tempo pro jednoho hráče. Ve dne nová událost
+    // zhruba každých 24–40 herních minut, v noci 45–75 (při rychlosti 1
+    // je 1 herní minuta = 3 reálné sekundy, tedy asi 1,5 min / 3 min
+    // reálně). Více operačních v multiplayeru = o něco častěji, ale strop
+    // aktivních událostí drží frontu zvládnutelnou.
     if ($gm>=(float)$shift['next_incident_min']) {
         $active=$pdo->prepare('SELECT COUNT(*) FROM pcr_incidents WHERE shift_id=? AND status IN ("incoming","accepted","dispatched","onscene")');
         $active->execute([$shift['id']]);
-        if ((int)$active->fetchColumn()<14) spawnIncident($pdo,$shift);
-        $gap=mt_rand(6,18);
+        $players=$pdo->prepare('SELECT COUNT(*) FROM pcr_shift_players WHERE shift_id=?');
+        $players->execute([$shift['id']]);
+        $np=max(1,(int)$players->fetchColumn());
+        $cap=min(16,6+2*($np-1));
+        if ((int)$active->fetchColumn()>=$cap) {
+            $gap=6; // fronta je plná, zkus to znovu za pár herních minut
+        } else {
+            spawnIncident($pdo,$shift);
+            $hour=((int)floor($gm/60))%24;
+            $night=$hour>=22||$hour<6;
+            $gap=($night?mt_rand(45,75):mt_rand(24,40))/(1+0.35*($np-1));
+        }
         $pdo->prepare('UPDATE pcr_shifts SET next_incident_min=? WHERE id=?')->execute([$gm+$gap,$shift['id']]);
         $shift['next_incident_min']=$gm+$gap;
     }
