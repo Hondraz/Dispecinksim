@@ -126,6 +126,13 @@ function fetchRoute(PDO $pdo, float $flat, float $flng, float $tlat, float $tlng
             $pts = json_decode($row['route_json'], true);
             if (is_array($pts) && count($pts) >= 2) return ['points'=>$pts, 'km'=>(float)$row['distance_km']];
         }
+        // Opačný směr z cache (hlídky jezdí tam a zpět) – body otočit.
+        $s->execute([routeCacheKey($tlat, $tlng, $flat, $flng)]);
+        if ($row = $s->fetch()) {
+            $pts = json_decode($row['route_json'], true);
+            if (is_array($pts) && count($pts) >= 2)
+                return ['points'=>array_reverse($pts), 'km'=>(float)$row['distance_km']];
+        }
     } catch (Throwable $e) { /* cache tabulka může chybět před migrací 080 */ }
     if (!$priority && $GLOBALS['osrmBudget'] <= 0) { $GLOBALS['routeError'] = 'budget'; return null; }
     $GLOBALS['osrmBudget']--;
@@ -349,7 +356,7 @@ function tickShift(PDO $pdo, array $shift): array {
     $now=time(); $last=strtotime($shift['last_tick']);
     $elapsed=max(0,min(120,$now-$last)); // reálné sekundy, strop proti skoku
     if ($elapsed<1) return $shift;
-    $GLOBALS['osrmBudget']=2; // max 2 nové OSRM trasy na tick, zbytek počká (cache zdarma)
+    $GLOBALS['osrmBudget']=4; // max 4 nové OSRM trasy na tick a směnu, zbytek počká (cache zdarma)
     $gm=(float)$shift['game_min'] + $elapsed*(int)$shift['speed']/3; // 1s reálně = speed/3 herních min
     // dynamické počasí občas
     $weather=$shift['weather'];
@@ -401,6 +408,10 @@ function tickShift(PDO $pdo, array $shift): array {
         } elseif ($gm>=(float)$u['move_end'] && $u['status']==='returning') {
             $st=$u['type']==='oop'?'patrol':'idle';
             $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,status=?,incident_id=NULL WHERE id=?')->execute([$lat,$lng,$st,$u['id']]);
+        } elseif ($u['status']==='patrol' && $gm>=(float)$u['move_end'] && !empty($u['route_json'])) {
+            // Hlídka dojela na hlídkový bod: chvíli tam postojí, než vyrazí dál.
+            $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,from_lat=?,from_lng=?,move_start=?,move_end=?,route_json=NULL WHERE id=?')
+                ->execute([$lat,$lng,$lat,$lng,$gm,$gm+mt_rand(15,40)/10,$u['id']]);
         } elseif ($u['status']==='patrol' && $gm>=(float)$u['move_end']) {
             // náhodné hlídkování kolem OOP; občas sama narazí na událost
             if (mt_rand(1,300)===1) {
