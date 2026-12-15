@@ -58,7 +58,7 @@
   <div class="panel"><h3>🚓 <span data-i="units">Jednotky</span></h3>
    <select id="unitFilter"><option value="">Vše / All</option></select><div id="units"></div></div>
  </aside>
- <section id="mapWrap"><div id="map"></div><div id="weatherFx"></div><div id="shiftBar"></div></section>
+ <section id="mapWrap"><div id="map"></div><div id="shiftBar"></div></section>
  <aside id="right">
   <div class="panel detail-panel"><h3 data-i="detail">Detail události</h3><div id="detail"></div></div>
   <div class="panel radio-panel"><h3>📻 <span data-i="radio">Rádio</span></h3><div id="radio" class="feed"></div></div>

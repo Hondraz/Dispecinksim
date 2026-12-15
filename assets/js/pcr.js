@@ -12,7 +12,7 @@ endShift:'Ukončit směnu',leave:'Odejít ze směny',score:'Skóre',resolved:'Vy
 checkQueue:'Žádosti o lustraci',searchActive:'Pátrání aktivní',searchHidden:'cíl je skrytý, čeká se na zahlédnutí svědkem nebo hlídkou',
 searchSeen:'poslední zahlédnutí je žlutý otazník na mapě',dispatchSearch:'Vyslat na pátrání',
 needBackup:'Potřebuji posily',needSwat:'Potřeba zásahovka',needDog:'Potřeba psovod',needDetectives:'Potřeba kriminalisté',needRiot:'Potřeba pořádková',
-searchArea:'Prohledávat okolí',returnBase:'Vrátit na základnu',backupQueue:'Žádosti o posily',sendBackup:'Poslat nejbližší hlídku',myDistrict:'tvůj okres',weatherFx:'Počasí na mapě',registryReport:'Výpis z registrů',negative:'negativní',noMatch:'bez záznamu / neshoduje se s událostí',
+searchArea:'Prohledávat okolí',returnBase:'Vrátit na základnu',backupQueue:'Žádosti o posily',sendBackup:'Poslat nejbližší hlídku',myDistrict:'tvůj okres',registryReport:'Výpis z registrů',negative:'negativní',noMatch:'bez záznamu / neshoduje se s událostí',
 tutorial:'<h2>Jak hrát</h2><ol><li>Příchozí hovor klikni a přijmi ho.</li><li>V detailu vyber volnou hlídku a vyšli ji. OOP hlídky jinak samy hlídkují po obvodu.</li><li>Když hlídka žádá lustraci, klikni Lustrace. U nehody s ujetím opiš SPZ z obrázku svědka.</li><li>Po kladné lustraci můžeš vyhlásit pátrání – cíl je skrytý, dokud ho svědek nebo hlídka nezahlédne, pak se ukáže na mapě. Žádosti o lustraci najdeš v okně bokem. Okresy bez hráče řídí NPC dispečeři, posily a specialisty si vyžádáš tlačítky v detailu.</li><li>Zásahovka je v kraji jen jedna, psovodi a kriminalisté jsou sdílení. Sanitku a hasiče vyžádáš tlačítkem, vyjedou z reálných základen.</li><li>V multiplayeru má každý svůj okres, události můžeš předávat kolegům. Směnu ukončíš kdykoliv, dostaneš report.</li></ol>'},
 en:{title:'Police Dispatch MSK',subtitle:'Police of the Czech Republic operations centre · Moravian-Silesian Region',help:'Help',logout:'Log out',
 intro:'You are a police operations officer for the Moravian-Silesian Region. Take calls, dispatch patrols, run person/vehicle checks, declare searches and cooperate with colleagues by district.',
@@ -27,7 +27,7 @@ endShift:'End shift',leave:'Leave shift',score:'Score',resolved:'Resolved',invit
 checkQueue:'Check requests',searchActive:'Search active',searchHidden:'target is hidden, waiting for a witness or patrol sighting',
 searchSeen:'last sighting is the yellow question mark on the map',dispatchSearch:'Dispatch to search',
 needBackup:'Need backup',needSwat:'Need SWAT',needDog:'Need dog handler',needDetectives:'Need detectives',needRiot:'Need riot unit',
-searchArea:'Search the area',returnBase:'Return to base',backupQueue:'Backup requests',sendBackup:'Send nearest patrol',myDistrict:'your district',weatherFx:'Weather on map',registryReport:'Registry report',negative:'negative',noMatch:'no record / does not match the incident',
+searchArea:'Search the area',returnBase:'Return to base',backupQueue:'Backup requests',sendBackup:'Send nearest patrol',myDistrict:'your district',registryReport:'Registry report',negative:'negative',noMatch:'no record / does not match the incident',
 tutorial:'<h2>How to play</h2><ol><li>Click an incoming call and accept it.</li><li>Dispatch a free patrol from the detail. OOP patrols otherwise patrol their area.</li><li>When a patrol asks for a check, click Check. For hit-and-run, copy the plate from the witness image.</li><li>After a positive check you can declare a search – the target stays hidden until a witness or patrol spots it, then it appears on the map. Check requests appear in the side window. Districts without a player are run by NPC dispatchers; request backup and specialists with the buttons in the detail.</li><li>There is only one SWAT team in the region; dog handlers and detectives are shared. Request ambulance/fire by button, they depart from real bases.</li><li>In multiplayer everyone owns a district and incidents can be transferred. End the shift anytime for a report.</li></ol>'}};
 let lang=localStorage.getItem('pcr-lang')||((navigator.language||'cs').startsWith('cs')||(navigator.language||'').startsWith('sk')?'cs':'en');
 let csrf='',user=null,shiftId=null,state=null,stateAt=0,selIncident=null,map=null,mapReady=false,lastRadio=0,lastCall=0,sound=localStorage.getItem('pcr-sound')!=='0';
@@ -35,7 +35,7 @@ let csrf='',user=null,shiftId=null,state=null,stateAt=0,selIncident=null,map=nul
 // lustrace), poll detail nepřekresluje – jinak by se nabídka každé 3 s zavřela
 // a výběr/fokus by se ztratil. Volby se navíc pamatují i mezi překresleními.
 let detailHold=false,detailChoice={incident:null,dispatch:'',transfer:'',check:''};
-let shiftBarSig='',unitFilterSig='',listSigs={},routeCache={},checkHold=false,checkValues={},lastCheckIds='',lastBackupIds='',districtOpen={},weatherFxOn=localStorage.getItem('pcr-weather-fx')!=='0';
+let shiftBarSig='',unitFilterSig='',listSigs={},routeCache={},checkHold=false,checkValues={},lastCheckIds='',lastBackupIds='',districtOpen={};
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function t(k){return I[lang][k]||k}
@@ -177,15 +177,14 @@ function render(){if(!state)return;const s=state.shift;
   <span>${t('score')} <b>${s.score}</b></span><span>${t('resolved')} <b>${s.resolved}</b></span><span>${t('invite')} <b>${esc(s.invite_code)}</b></span>`;
  // Lištu směny překresli jen při změně a nikdy, když v ní má hráč fokus
  // (otevřený výběr rychlosti by se při pollu zavřel).
- const sbSig=[state.me.district,s.speed,state.me.is_host,lang,weatherFxOn].join('|');
+ const sbSig=[state.me.district,s.speed,state.me.is_host,lang].join('|');
  if(sbSig!==shiftBarSig&&!$('#shiftBar').contains(document.activeElement)){
   shiftBarSig=sbSig;
   $('#shiftBar').innerHTML=`<span>👮 ${esc(state.me.district)}</span><label>${t('speed')} <select id="speedSel">${[1,2,4,8,16].map(v=>`<option ${+s.speed===v?'selected':''}>${v}</option>`).join('')}</select></label>
-  <label><input type="checkbox" id="weatherFxChk" ${weatherFxOn?'checked':''} style="width:auto"> ${t('weatherFx')}</label>
   <button class="small" onclick="copyInvite()">🔗 ${t('invite')}</button>
   <button class="small warn" onclick="endShift()">${state.me.is_host==1?t('endShift'):t('leave')}</button>`;
   $('#speedSel').onchange=e=>api('set_speed',{shift_id:shiftId,speed:+e.target.value});
-  $('#weatherFxChk').onchange=e=>{weatherFxOn=e.target.checked;localStorage.setItem('pcr-weather-fx',weatherFxOn?'1':'0');renderWeatherFx();};}
+}
  const inc=state.incidents||[];
  // Události roztříděné podle okresu: tvůj okres nahoře a otevřený,
  // okresy kolegů pod ním, NPC okresy sbalené – přehled, co máš vyslat ty.
@@ -231,7 +230,7 @@ function render(){if(!state)return;const s=state.shift;
  if(playersSig!==listSigs.players){listSigs.players=playersSig;
  $('#players').innerHTML=(state.players||[]).map(p=>`<div class="unit"><span>${p.is_host==1?'👑 ':''}${p.is_npc==1?'🤖 ':''}${esc(p.nick)} · ${esc(p.district)}</span>
    <span>${p.score} ${state.me.is_host==1&&p.is_host!=1&&p.is_npc!=1?`<button class="small warn" onclick="kick(${p.user_id})">✕</button>`:''}</span></div>`).join('');}
- renderBackupQueue();renderCheckQueue();renderDetail();renderMap();renderWeatherFx();}
+ renderBackupQueue();renderCheckQueue();renderDetail();renderMap();}
 const statusNames={patrol:'hlídkuje',idle:'volná',enroute:'jede',onscene:'na místě',returning:'návrat',searching:'prohledává okolí',escort:'eskorta / převoz'};
 function statusLabel(s){return lang==='cs'?(statusNames[s]||s):s}
 // Žádosti hlídek o posily výrazně v bočním okně nad lustracemi, ať se
@@ -248,12 +247,6 @@ function renderBackupQueue(){
   <button class="small good" onclick="sendBackup(${i.id})">${t('sendBackup')}</button></div>`).join('');}
 window.sendBackup=async id=>{const j=await api('backup_send',{shift_id:shiftId,incident_id:id});
  if(j.message&&j.busy)alert(j.message);else if(!j.ok)alert(j.error);pollOnce();};
-// Jemný efekt počasí přes mapu (déšť/sníh/mlha), bez barevné mapy,
-// vzhled dispečinku zůstává. Vypínatelné v liště směny.
-function renderWeatherFx(){const el=$('#weatherFx');if(!el||!state)return;
- const w=weatherFxOn?state.shift.weather:'clear';
- const cls=['rain','storm','snow','fog','ice'].includes(w)?'fx-'+w:'';
- if(el.className!==cls)el.className=cls;}
 // Malé okno bokem s frontou žádostí o lustraci, ať se neztrácejí v rádiu.
 function renderCheckQueue(){
  const reqs=(state.incidents||[]).filter(i=>i.check_requested==1&&i.checked!=1);
