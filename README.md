@@ -15,10 +15,12 @@ A full web-based police dispatch game in the style of *112 Operator*, set in the
 - 👮 Police only — ambulance (ZZS) and fire (HZS) are support buttons departing from real MSK bases/stations
 - 🚓 Realistic forces: OOP patrols randomly patrol their area and can stumble on incidents, traffic + public-order per district, **one SWAT team for the whole region**, limited shared dog handlers and detectives
 - 📞 Incidents: traffic accidents incl. hit-and-run, burglary, noise, fights, wanted persons, violence, car theft, mass events, armed offender, missing persons, rare (~1:100) fake/prank calls with no point loss
-- 🔎 Checks (lustration) of plates and persons; witness car image (SVG) with a plate to read, declared searches with a hidden static target revealed by witness/patrol sightings, side window with check requests
+- 🔎 Checks (lustration) of plates and persons as a registry report (ROB/PATROS/driver register/CIS for persons, PATRMV/vehicle register for cars — green negative, red hit); witness car image (SVG) with a plate to read, declared searches with a hidden static target revealed by witness/patrol sightings, side window with check requests
+- 🆘 Patrols can request backup at bigger incidents — the request lights up in a side window, one click sends the nearest free patrol; detained persons are escorted to the nearest OOP automatically
+- 🗂️ Incidents grouped by district (your district first, NPC districts collapsed)
 - 👤 Accounts: nick + password (no e-mail verification code), own shift instance, resume after login, profile stats, badges, leaderboard
 - 👥 Multiplayer: invite code/link, districts Ostrava, Opava, Karviná, Frýdek-Místek, Nový Jičín, Bruntál, NPC dispatchers run districts without a player (backup/SWAT/dog/detectives/riot request buttons), incident transfer, shared special units, shared radio + operators chat, shared and personal score, host can kick/end
-- 🌦️ Season and weather chosen at shift start (dynamic or fixed), day/night; weather/season affect incident mix
+- 🌦️ Season and weather chosen at shift start (dynamic or fixed), day/night; weather/season affect incident mix and travel time, with a light rain/snow/fog effect over the map (toggleable)
 - 🎤 Media calls on major incidents with a police spokesperson statement/refusal
 - 🗺️ 3D map (MapLibre GL + OpenFreeMap, 3D buildings and terrain), units as coloured dots with call signs, pulsing incidents
 - 🔊 Radio beep and incoming-call ring (WebAudio, mutable), text radio/calls, tutorial, **CZ/EN switcher**
@@ -79,10 +81,12 @@ Plná webová hra dispečinku Policie ČR na styl *112 Operator* pro Moravskosle
 - 👮 Jen policie — ZZS a HZS jsou tlačítka podpory, vyjíždí z reálných základen/stanic MSK
 - 🚓 Realistické síly: hlídky OOP náhodně hlídkují a mohou samy narazit na událost, dopravka a pořádková podle okresů, **zásahovka jen 1 pro celý kraj**, omezení sdílení psovodi a kriminalisté
 - 📞 Události: nehody i s ujetím, vloupání, rušení klidu, rvačky, hledané osoby, násilí, krádeže aut, hromadné akce, ozbrojený pachatel, pohřešované osoby, vzácné (~1:100) falešné hovory bez ztráty bodů
-- 🔎 Lustrace SPZ a osob; obrázek vozidla svědka (SVG) s SPZ k přečtení, vyhlášené pátrání se skrytým statickým cílem, který odhalí zahlédnutí svědkem/hlídkou, okno bokem s žádostmi o lustraci
+- 🔎 Lustrace SPZ a osob jako výpis z registrů (u osoby ROB/PATROS/registr řidičů/CIS, u auta PATRMV/registr vozidel — zeleně negativní, červeně nález); obrázek vozidla svědka (SVG) s SPZ k přečtení, vyhlášené pátrání se skrytým statickým cílem, který odhalí zahlédnutí svědkem/hlídkou, okno bokem s žádostmi o lustraci
+- 🆘 Hlídka si u větší události může vyžádat posily — žádost svítí v bočním okně, jedním kliknutím pošleš nejbližší volnou hlídku; zadrženou osobu hlídka sama odveze na nejbližší OOP
+- 🗂️ Události roztříděné podle okresu (tvůj okres nahoře, NPC okresy sbalené)
 - 👤 Účty: nick + heslo (bez ověřovacího kódu z e-mailu), vlastní instance směny, pokračování po přihlášení, statistiky, odznaky, žebříček
 - 👥 Multiplayer: invite kód/odkaz, okresy Ostrava, Opava, Karviná, Frýdek-Místek, Nový Jičín, Bruntál, NPC dispečeři řídí okresy bez hráče (tlačítka posily/zásahovka/psovod/kriminalisté/pořádková), předávání událostí, sdílené speciální jednotky, společné rádio i chat, společné i osobní skóre, hostitel může vyhodit/ukončit
-- 🌦️ Roční období a počasí při začátku směny (dynamické nebo pevné), den/noc; počasí a sezóna ovlivňují události
+- 🌦️ Roční období a počasí při začátku směny (dynamické nebo pevné), den/noc; počasí a sezóna ovlivňují události i dojezdy, přes mapu je jemný efekt deště/sněhu/mlhy (vypínatelný)
 - 🎤 Média u velkých událostí, mluvčí, vyjádření/odmítnutí
 - 🗺️ 3D mapa (MapLibre GL + OpenFreeMap, 3D budovy a terén), jednotky jako barevné tečky s volacím znakem, pulzující události
 - 🔊 Pípnutí rádia a zvonění hovoru (WebAudio, vypínatelné), textové rádio a hovory, tutoriál, **přepínač CZ/EN**

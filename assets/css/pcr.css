@@ -76,3 +76,37 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px;borde
 .search-banner{border:1px solid #a16207;background:#1c1606;color:#fde68a;border-radius:9px;padding:8px;margin:8px 0}
 .support-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .assigned-unit{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 0}
+
+/* Události podle okresu: tvůj okres nahoře, NPC okresy sbalené. */
+.district-group{margin:8px 0}
+.district-head{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;
+ background:#13233f;border:1px solid #2b4066;border-radius:9px;padding:7px 9px;font-size:13px;text-align:left}
+.district-head small{color:#9db4d4}
+.district-group.mine .district-head{background:#14532d;border-color:#22c55e}
+/* Žádosti o posily výrazně nad lustracemi. */
+#left .backup-panel{flex:0 1 auto;max-height:42%;border-color:#dc2626;background:#1c0d12}
+.backupreq{border:1px solid #b91c1c;background:#2a0f16;border-radius:9px;padding:8px;margin:7px 0}
+.backupreq b{color:#fca5a5}.backupreq small{display:block;color:#e7c3c3;margin:2px 0 6px}
+/* Výpis z registrů (lustrace). */
+.reg-subject{font-size:16px}
+table.registry td{padding:8px 6px}
+tr.reg-neg td{color:#86efac}
+tr.reg-hit td{color:#fca5a5;background:rgba(127,29,29,.25)}
+/* Jemný efekt počasí přes mapu, dispečink zůstává dispečinkem. */
+#weatherFx{position:absolute;inset:0;pointer-events:none;z-index:4;overflow:hidden}
+#weatherFx.fx-rain,#weatherFx.fx-storm{
+ background:repeating-linear-gradient(105deg,transparent 0 26px,rgba(147,197,253,.16) 26px 27px,transparent 27px 54px);
+ animation:rainfall .55s linear infinite}
+#weatherFx.fx-storm{background:repeating-linear-gradient(100deg,transparent 0 16px,rgba(147,197,253,.24) 16px 17px,transparent 17px 34px);
+ animation-duration:.35s}
+@keyframes rainfall{from{background-position:0 -120px}to{background-position:-32px 120px}}
+#weatherFx.fx-snow{
+ background-image:radial-gradient(circle,rgba(255,255,255,.75) 1.6px,transparent 1.7px),
+  radial-gradient(circle,rgba(255,255,255,.45) 1.1px,transparent 1.2px);
+ background-size:90px 90px,57px 57px;background-position:0 0,28px 40px;
+ animation:snowfall 7s linear infinite}
+@keyframes snowfall{from{background-position:0 -90px,28px -17px}to{background-position:24px 90px,4px 97px}}
+#weatherFx.fx-fog{background:linear-gradient(180deg,rgba(203,213,225,.20),rgba(203,213,225,.05) 45%,rgba(203,213,225,.18));
+ animation:fogdrift 9s ease-in-out infinite alternate}
+@keyframes fogdrift{from{opacity:.55}to{opacity:1}}
+#weatherFx.fx-ice{box-shadow:inset 0 0 70px rgba(186,230,253,.28)}

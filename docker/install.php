@@ -31,11 +31,11 @@ if (!$pdo) {
 
 $exists = $pdo->query("SHOW TABLES LIKE 'disp_mesta'")->fetchColumn();
 $pcr = $pdo->query("SHOW TABLES LIKE 'pcr_users'")->fetchColumn();
-// Nainstalovaná DB: doběhnou jen idempotentní migrace nové hry (070, 080, 090),
+// Nainstalovaná DB: doběhnou jen idempotentní migrace nové hry (070, 080, 090, 100),
 // aby aktualizace image přidala nové sloupce a data hráčů zůstala.
 $migrations = ($exists && $pcr)
-    ? [__DIR__ . '/../migrations/080_road_routes.php', __DIR__ . '/../migrations/090_search_checks_perf.php']
-    : ($exists ? [__DIR__ . '/../migrations/070_pcr_game.php', __DIR__ . '/../migrations/080_road_routes.php', __DIR__ . '/../migrations/090_search_checks_perf.php']
+    ? [__DIR__ . '/../migrations/080_road_routes.php', __DIR__ . '/../migrations/090_search_checks_perf.php', __DIR__ . '/../migrations/100_backup_escort_patrol.php']
+    : ($exists ? [__DIR__ . '/../migrations/070_pcr_game.php', __DIR__ . '/../migrations/080_road_routes.php', __DIR__ . '/../migrations/090_search_checks_perf.php', __DIR__ . '/../migrations/100_backup_escort_patrol.php']
                : glob(__DIR__ . '/../migrations/[0-9]*.php'));
 sort($migrations);
 foreach ($migrations as $file) {
