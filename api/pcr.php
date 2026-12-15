@@ -294,7 +294,14 @@ function spawnIncident(PDO $pdo, array $shift, bool $force=false): ?int {
       ['Havířov',49.7798,18.4369,11],['Frýdek-Místek',49.6839,18.3500,11],['Nový Jičín',49.5943,18.0104,8],
       ['Bruntál',49.9881,17.4647,6],['Krnov',50.0896,17.7034,5],['Třinec',49.6776,18.6708,7],['Frenštát pod Radhoštěm',49.5485,18.2110,5],
       ['Kopřivnice',49.5990,18.1450,6],['Bohumín',49.9040,18.3575,6],['Orlová',49.8490,18.4310,6],['Český Těšín',49.7461,18.6261,5]];
-    $sum=array_sum(array_column($cities,3)); $r=mt_rand(1,$sum); $city=$cities[0];
+    // Okresy lidských hráčů mají vyšší váhu, aby i hráč v menším okrese
+    // (Nový Jičín) měl pravidelně práci a nekoukal, jak NPC řeší zbytek
+    // kraje. V multiplayeru, kde jsou všechny okresy lidské, se to ruší.
+    $hq=$pdo->prepare('SELECT district FROM pcr_shift_players WHERE shift_id=? AND is_npc=0');
+    $hq->execute([$shift['id']]); $humanDistricts=$hq->fetchAll(PDO::FETCH_COLUMN);
+    foreach($cities as &$c) if (in_array(districtForCity($c[0]),$humanDistricts,true)) $c[3]*=1.8;
+    unset($c);
+    $sum=array_sum(array_column($cities,3)); $r=mt_rand(1,(int)round($sum*10))/10; $city=$cities[0];
     foreach($cities as $c){$r-=$c[3]; if($r<=0){$city=$c;break;}}
     $lat=$city[1]+mt_rand(-300,300)/10000; $lng=$city[2]+mt_rand(-450,450)/10000;
     $district=districtForCity($city[0]);
@@ -404,16 +411,24 @@ function moveUnit(PDO $pdo, array $u, float $lat,float $lng,float $gm,string $st
                    json_encode($route['points']),$route['km'],$u['id']]);
     return ['km'=>$route['km'],'eta_min'=>$etaMin];
 }
-// Hlídkové body kolem OOP: pevná sada 6 bodů (deterministická podle domova),
-// aby se trasy daly cacheovat a OSRM se nevolalo pořád dokola.
-function patrolPoint(array $u): array {
+// Hlídkové body kolem OOP: pevná sada 6 bodů (deterministická podle domova,
+// BEZ náhodného rozptylu souřadnic), aby se trasy mezi nimi daly cacheovat.
+// S rozptylem měl každý úsek nový cache klíč, OSRM rozpočet ticku nestíhal
+// a většina hlídek stála a čekala na trasu místo hlídkování (41 ze 71
+// v reálné směně). Náhodná je jen volba bodu a délka pauzy.
+function patrolPoint(array $u, float $clat, float $clng): array {
     $seed=crc32($u['home_name'].'|'.$u['home_lat'].'|'.$u['home_lng']);
-    $i=mt_rand(0,5);
-    $angle=deg2rad(($seed % 360) + $i*60 + mt_rand(-18,18));
-    $km=0.7 + (($seed >> ($i*3)) % 14) / 10; // 0,7–2,0 km od OOP
-    $lat=(float)$u['home_lat'] + $km*cos($angle)/111.0;
-    $lng=(float)$u['home_lng'] + $km*sin($angle)/(111.0*cos(deg2rad((float)$u['home_lat'])));
-    return [$lat,$lng];
+    $pts=[];
+    for ($i=0;$i<6;$i++) {
+        $angle=deg2rad(($seed % 360) + $i*60);
+        $km=1.2 + (($seed >> ($i*3)) % 19) / 10; // 1,2–3,0 km od OOP
+        $pts[]=[round((float)$u['home_lat'] + $km*cos($angle)/111.0, 6),
+                round((float)$u['home_lng'] + $km*sin($angle)/(111.0*cos(deg2rad((float)$u['home_lat']))), 6)];
+    }
+    // Nevybírat bod, na kterém hlídka právě stojí.
+    $far=array_values(array_filter($pts, fn($p)=>distKm($clat,$clng,$p[0],$p[1])>0.4));
+    $pool=$far ?: $pts;
+    return $pool[mt_rand(0,count($pool)-1)];
 }
 function tickShift(PDO $pdo, array $shift, bool $background=false): array {
     if ($shift['status']!=='active') return $shift;
@@ -427,7 +442,10 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
     // Nové OSRM trasy hledá jen tick na pozadí (tick_all), nikdy poll ani
     // akce hráče – synchronní OSRM v requestu byla hlavní příčina pomalé
     // odezvy (~0,95 s na state). Hráčův výjezd má prioritu v moveUnit.
-    $GLOBALS['osrmBudget']=$background ? 3 : 0;
+    // 6 nových tras za tick na pozadí (tick běží každé ~3 s). Hlídkové
+    // trasy se díky pevným bodům většinou berou z cache, rozpočet je
+    // hlavně na zahřátí cache a výjezdy NPC.
+    $GLOBALS['osrmBudget']=$background ? 6 : 0;
     $gameElapsed=$elapsed*(int)$shift['speed']/3;
     $gm=(float)$shift['game_min'] + $gameElapsed; // 1s reálně = speed/3 herních min
     // dynamické počasí občas
@@ -441,7 +459,11 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
     $shift['game_min']=$gm; $shift['weather']=$weather;
     // jednotky: dojezd, hlídkování, návrat
     $s=$pdo->prepare('SELECT * FROM pcr_units WHERE shift_id=?'); $s->execute([$shift['id']]);
-    foreach($s->fetchAll() as $u){
+    $units=$s->fetchAll();
+    // Náhodné pořadí: když OSRM rozpočet nestačí pro všechny čekající
+    // hlídky, střídají se férově místo toho, aby první v DB braly vše.
+    shuffle($units);
+    foreach($units as $u){
         // Čeká na trasu po silnicích: zkus znovu (v rámci OSRM rozpočtu).
         if (!empty($u['pend_lat'])) {
             $ok=moveUnit($pdo,$u,(float)$u['pend_lat'],(float)$u['pend_lng'],$gm,
@@ -507,7 +529,7 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
         } elseif ($u['status']==='patrol' && $gm>=(float)$u['move_end'] && !empty($u['route_json'])) {
             // Hlídka dojela na hlídkový bod: chvíli tam postojí, než vyrazí dál.
             $pdo->prepare('UPDATE pcr_units SET lat=?,lng=?,from_lat=?,from_lng=?,move_start=?,move_end=?,route_json=NULL WHERE id=?')
-                ->execute([$lat,$lng,$lat,$lng,$gm,$gm+mt_rand(15,40)/10,$u['id']]);
+                ->execute([$lat,$lng,$lat,$lng,$gm,$gm+mt_rand(10,25)/10,$u['id']]);
         } elseif ($u['status']==='patrol' && $gm>=(float)$u['move_end']) {
             // náhodné hlídkování kolem OOP; občas sama narazí na událost
             // a musí se řešit (1/1500 na hlídkový úsek — při ~72 hlídkách
@@ -516,7 +538,7 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
                 $id=spawnIncident($pdo,$shift);
                 if ($id) radio($pdo,(int)$shift['id'],$u['callsign'],'Při hlídce jsme narazili na událost #'.$id.'.',$gm);
             }
-            [$tlat,$tlng]=patrolPoint($u);
+            [$tlat,$tlng]=patrolPoint($u,$lat,$lng);
             // Když je OSRM rozpočet ticku vyčerpaný, hlídka chvíli počká
             // na místě a trasu si vezme v dalším ticku (z cache většinou hned).
             if (!moveUnit($pdo,$u,$tlat,$tlng,$gm,'patrol',null,$weather,false)
@@ -749,21 +771,22 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
             if ($gm-(float)$inc['onscene_min']>=$need) resolveIncident($pdo,$shift,$inc,$gm);
         }
     }
-    // nové hovory: exponenciální (Poissonův proces) interval se stejným
-    // průměrem jako dřív — ve dne 32 herních minut, v noci 60 (při
-    // rychlosti 1 je 1 herní minuta = 3 reálné sekundy). Rozptyl je
-    // velký: občas dlouhé ticho, občas několik událostí krátce po sobě,
-    // žádný pevný rytmus. Více operačních v multiplayeru = o něco
-    // častěji. Žádný strop aktivních událostí — celý kraj jede, jak
-    // hovory chodí.
+    // nové hovory: exponenciální (Poissonův proces) interval — ve dne
+    // průměr 8 herních minut, v noci 15 (při rychlosti 1 je 1 herní
+    // minuta = 3 reálné sekundy). Okresy drží NPC dispečeři, takže kraj
+    // snese znatelně víc hovorů a hráč v menším okrese má co dělat.
+    // Rozptyl je velký: občas dlouhé ticho, občas několik událostí
+    // krátce po sobě, žádný pevný rytmus. Více lidských operačních
+    // v multiplayeru = o něco častěji (NPC se do počtu nepočítají).
+    // Žádný strop aktivních událostí — celý kraj jede, jak hovory chodí.
     if ($gm>=(float)$shift['next_incident_min']) {
-        $players=$pdo->prepare('SELECT COUNT(*) FROM pcr_shift_players WHERE shift_id=?');
+        $players=$pdo->prepare('SELECT COUNT(*) FROM pcr_shift_players WHERE shift_id=? AND is_npc=0');
         $players->execute([$shift['id']]);
         $np=max(1,(int)$players->fetchColumn());
         spawnIncident($pdo,$shift);
         $hour=((int)floor($gm/60))%24;
         $night=$hour>=22||$hour<6;
-        $mean=($night?60.0:32.0)/(1+0.35*($np-1));
+        $mean=($night?15.0:8.0)/(1+0.35*($np-1));
         $u=mt_rand(0,mt_getrandmax()-1)/mt_getrandmax(); // [0,1)
         $gap=-$mean*log(1.0-$u);
         $pdo->prepare('UPDATE pcr_shifts SET next_incident_min=? WHERE id=?')->execute([$gm+$gap,$shift['id']]);
