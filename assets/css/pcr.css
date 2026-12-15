@@ -58,3 +58,21 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px;borde
 .maplibregl-popup-anchor-left .maplibregl-popup-tip{border-right-color:#101b31}
 .maplibregl-popup-anchor-right .maplibregl-popup-tip{border-left-color:#101b31}
 @media(max-width:1100px){main{grid-template-columns:1fr;height:auto}#mapWrap{height:55vh}aside{overflow:visible}}
+
+/* Fronta lustrací bokem, ať se žádosti neztrácejí v rádiu. */
+#left .check-panel{flex:0 1 auto;max-height:42%;border-color:#b45309}
+.checkreq{border:1px solid #92400e;background:#1c1206;border-radius:9px;padding:8px;margin:7px 0}
+.checkreq b{color:#fcd34d}.checkreq small{display:block;color:#d6c3a3;margin:2px 0 6px}
+.checkreq .row{display:flex;gap:6px}.checkreq input{flex:1}
+.search-banner{border:1px solid #a16207;background:#1c1606;color:#fde68a;border-radius:9px;padding:8px;margin:8px 0}
+.support-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.assigned-unit{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 0}
+
+/* Fronta lustrací bokem, ať se žádosti neztrácejí v rádiu. */
+#left .check-panel{flex:0 1 auto;max-height:42%;border-color:#b45309}
+.checkreq{border:1px solid #92400e;background:#1c1206;border-radius:9px;padding:8px;margin:7px 0}
+.checkreq b{color:#fcd34d}.checkreq small{display:block;color:#d6c3a3;margin:2px 0 6px}
+.checkreq .row{display:flex;gap:6px}.checkreq input{flex:1}
+.search-banner{border:1px solid #a16207;background:#1c1606;color:#fde68a;border-radius:9px;padding:8px;margin:8px 0}
+.support-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.assigned-unit{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:4px 0}

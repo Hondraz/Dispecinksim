@@ -15,9 +15,9 @@ A full web-based police dispatch game in the style of *112 Operator*, set in the
 - 👮 Police only — ambulance (ZZS) and fire (HZS) are support buttons departing from real MSK bases/stations
 - 🚓 Realistic forces: OOP patrols randomly patrol their area and can stumble on incidents, traffic + public-order per district, **one SWAT team for the whole region**, limited shared dog handlers and detectives
 - 📞 Incidents: traffic accidents incl. hit-and-run, burglary, noise, fights, wanted persons, violence, car theft, mass events, armed offender, missing persons, rare (~1:100) fake/prank calls with no point loss
-- 🔎 Checks (lustration) of plates and persons; witness car image (SVG) with a plate to read, declared searches with a moving target and witness sightings
+- 🔎 Checks (lustration) of plates and persons; witness car image (SVG) with a plate to read, declared searches with a hidden static target revealed by witness/patrol sightings, side window with check requests
 - 👤 Accounts: nick + password (no e-mail verification code), own shift instance, resume after login, profile stats, badges, leaderboard
-- 👥 Multiplayer: invite code/link, districts Ostrava, Opava, Karviná, Frýdek-Místek, Nový Jičín, Bruntál, incident transfer, shared special units, shared radio + operators chat, shared and personal score, host can kick/end
+- 👥 Multiplayer: invite code/link, districts Ostrava, Opava, Karviná, Frýdek-Místek, Nový Jičín, Bruntál, NPC dispatchers run districts without a player (backup/SWAT/dog/detectives/riot request buttons), incident transfer, shared special units, shared radio + operators chat, shared and personal score, host can kick/end
 - 🌦️ Season and weather chosen at shift start (dynamic or fixed), day/night; weather/season affect incident mix
 - 🎤 Media calls on major incidents with a police spokesperson statement/refusal
 - 🗺️ 3D map (MapLibre GL + OpenFreeMap, 3D buildings and terrain), units as coloured dots with call signs, pulsing incidents
@@ -79,9 +79,9 @@ Plná webová hra dispečinku Policie ČR na styl *112 Operator* pro Moravskosle
 - 👮 Jen policie — ZZS a HZS jsou tlačítka podpory, vyjíždí z reálných základen/stanic MSK
 - 🚓 Realistické síly: hlídky OOP náhodně hlídkují a mohou samy narazit na událost, dopravka a pořádková podle okresů, **zásahovka jen 1 pro celý kraj**, omezení sdílení psovodi a kriminalisté
 - 📞 Události: nehody i s ujetím, vloupání, rušení klidu, rvačky, hledané osoby, násilí, krádeže aut, hromadné akce, ozbrojený pachatel, pohřešované osoby, vzácné (~1:100) falešné hovory bez ztráty bodů
-- 🔎 Lustrace SPZ a osob; obrázek vozidla svědka (SVG) s SPZ k přečtení, vyhlášené pátrání s pohybujícím se cílem a hlášeními svědků
+- 🔎 Lustrace SPZ a osob; obrázek vozidla svědka (SVG) s SPZ k přečtení, vyhlášené pátrání se skrytým statickým cílem, který odhalí zahlédnutí svědkem/hlídkou, okno bokem s žádostmi o lustraci
 - 👤 Účty: nick + heslo (bez ověřovacího kódu z e-mailu), vlastní instance směny, pokračování po přihlášení, statistiky, odznaky, žebříček
-- 👥 Multiplayer: invite kód/odkaz, okresy Ostrava, Opava, Karviná, Frýdek-Místek, Nový Jičín, Bruntál, předávání událostí, sdílené speciální jednotky, společné rádio i chat, společné i osobní skóre, hostitel může vyhodit/ukončit
+- 👥 Multiplayer: invite kód/odkaz, okresy Ostrava, Opava, Karviná, Frýdek-Místek, Nový Jičín, Bruntál, NPC dispečeři řídí okresy bez hráče (tlačítka posily/zásahovka/psovod/kriminalisté/pořádková), předávání událostí, sdílené speciální jednotky, společné rádio i chat, společné i osobní skóre, hostitel může vyhodit/ukončit
 - 🌦️ Roční období a počasí při začátku směny (dynamické nebo pevné), den/noc; počasí a sezóna ovlivňují události
 - 🎤 Média u velkých událostí, mluvčí, vyjádření/odmítnutí
 - 🗺️ 3D mapa (MapLibre GL + OpenFreeMap, 3D budovy a terén), jednotky jako barevné tečky s volacím znakem, pulzující události

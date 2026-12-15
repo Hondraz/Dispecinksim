@@ -9,7 +9,11 @@ joinShift:'Připojit se ke směně kolegy',inviteCode:'Invite kód',join:'Připo
 detail:'Detail události',radio:'Rádio',chat:'Chat operačních',players:'Operační',accept:'Přijmout hovor',fake:'Falešný hovor',
 dispatch:'Vyslat',check:'Lustrace',search:'Vyhlásit pátrání',transfer:'Předat kolegovi',media:'Vyjádření médiím',mediaNo:'Odmítnout média',
 endShift:'Ukončit směnu',leave:'Odejít ze směny',score:'Skóre',resolved:'Vyřešeno',invite:'Invite',speed:'Rychlost',
-tutorial:'<h2>Jak hrát</h2><ol><li>Příchozí hovor klikni a přijmi ho.</li><li>V detailu vyber volnou hlídku a vyšli ji. OOP hlídky jinak samy hlídkují po obvodu.</li><li>Když hlídka žádá lustraci, klikni Lustrace. U nehody s ujetím opiš SPZ z obrázku svědka.</li><li>Po kladné lustraci můžeš vyhlásit pátrání – cíl se pohybuje po mapě, svědci ho mohou zahlédnout.</li><li>Zásahovka je v kraji jen jedna, psovodi a kriminalisté jsou sdílení. Sanitku a hasiče vyžádáš tlačítkem, vyjedou z reálných základen.</li><li>V multiplayeru má každý svůj okres, události můžeš předávat kolegům. Směnu ukončíš kdykoliv, dostaneš report.</li></ol>'},
+checkQueue:'Žádosti o lustraci',searchActive:'Pátrání aktivní',searchHidden:'cíl je skrytý, čeká se na zahlédnutí svědkem nebo hlídkou',
+searchSeen:'poslední zahlédnutí je žlutý otazník na mapě',dispatchSearch:'Vyslat na pátrání',
+needBackup:'Potřebuji posily',needSwat:'Potřeba zásahovka',needDog:'Potřeba psovod',needDetectives:'Potřeba kriminalisté',needRiot:'Potřeba pořádková',
+searchArea:'Prohledávat okolí',returnBase:'Vrátit na základnu',
+tutorial:'<h2>Jak hrát</h2><ol><li>Příchozí hovor klikni a přijmi ho.</li><li>V detailu vyber volnou hlídku a vyšli ji. OOP hlídky jinak samy hlídkují po obvodu.</li><li>Když hlídka žádá lustraci, klikni Lustrace. U nehody s ujetím opiš SPZ z obrázku svědka.</li><li>Po kladné lustraci můžeš vyhlásit pátrání – cíl je skrytý, dokud ho svědek nebo hlídka nezahlédne, pak se ukáže na mapě. Žádosti o lustraci najdeš v okně bokem. Okresy bez hráče řídí NPC dispečeři, posily a specialisty si vyžádáš tlačítky v detailu.</li><li>Zásahovka je v kraji jen jedna, psovodi a kriminalisté jsou sdílení. Sanitku a hasiče vyžádáš tlačítkem, vyjedou z reálných základen.</li><li>V multiplayeru má každý svůj okres, události můžeš předávat kolegům. Směnu ukončíš kdykoliv, dostaneš report.</li></ol>'},
 en:{title:'Police Dispatch MSK',subtitle:'Police of the Czech Republic operations centre · Moravian-Silesian Region',help:'Help',logout:'Log out',
 intro:'You are a police operations officer for the Moravian-Silesian Region. Take calls, dispatch patrols, run person/vehicle checks, declare searches and cooperate with colleagues by district.',
 login:'Log in',register:'Register',nickOrEmail:'Nick or e-mail',password:'Password',verifyInfo:'We sent a verification code to your e-mail. Enter it:',code:'Code',verify:'Verify',resend:'Resend code',
@@ -20,14 +24,18 @@ joinShift:'Join a colleague\u2019s shift',inviteCode:'Invite code',join:'Join',c
 detail:'Incident detail',radio:'Radio',chat:'Operators chat',players:'Operators',accept:'Accept call',fake:'Fake call',
 dispatch:'Dispatch',check:'Check (lustration)',search:'Declare search',transfer:'Transfer to colleague',media:'Media statement',mediaNo:'Refuse media',
 endShift:'End shift',leave:'Leave shift',score:'Score',resolved:'Resolved',invite:'Invite',speed:'Speed',
-tutorial:'<h2>How to play</h2><ol><li>Click an incoming call and accept it.</li><li>Dispatch a free patrol from the detail. OOP patrols otherwise patrol their area.</li><li>When a patrol asks for a check, click Check. For hit-and-run, copy the plate from the witness image.</li><li>After a positive check you can declare a search – the target moves on the map and witnesses may spot it.</li><li>There is only one SWAT team in the region; dog handlers and detectives are shared. Request ambulance/fire by button, they depart from real bases.</li><li>In multiplayer everyone owns a district and incidents can be transferred. End the shift anytime for a report.</li></ol>'}};
+checkQueue:'Check requests',searchActive:'Search active',searchHidden:'target is hidden, waiting for a witness or patrol sighting',
+searchSeen:'last sighting is the yellow question mark on the map',dispatchSearch:'Dispatch to search',
+needBackup:'Need backup',needSwat:'Need SWAT',needDog:'Need dog handler',needDetectives:'Need detectives',needRiot:'Need riot unit',
+searchArea:'Search the area',returnBase:'Return to base',
+tutorial:'<h2>How to play</h2><ol><li>Click an incoming call and accept it.</li><li>Dispatch a free patrol from the detail. OOP patrols otherwise patrol their area.</li><li>When a patrol asks for a check, click Check. For hit-and-run, copy the plate from the witness image.</li><li>After a positive check you can declare a search – the target stays hidden until a witness or patrol spots it, then it appears on the map. Check requests appear in the side window. Districts without a player are run by NPC dispatchers; request backup and specialists with the buttons in the detail.</li><li>There is only one SWAT team in the region; dog handlers and detectives are shared. Request ambulance/fire by button, they depart from real bases.</li><li>In multiplayer everyone owns a district and incidents can be transferred. End the shift anytime for a report.</li></ol>'}};
 let lang=localStorage.getItem('pcr-lang')||((navigator.language||'cs').startsWith('cs')||(navigator.language||'').startsWith('sk')?'cs':'en');
 let csrf='',user=null,shiftId=null,state=null,stateAt=0,selIncident=null,map=null,mapReady=false,lastRadio=0,lastCall=0,sound=localStorage.getItem('pcr-sound')!=='0';
 // Když hráč pracuje s ovládáním v detailu (otevřený seznam hlídek, psaní
 // lustrace), poll detail nepřekresluje – jinak by se nabídka každé 3 s zavřela
 // a výběr/fokus by se ztratil. Volby se navíc pamatují i mezi překresleními.
 let detailHold=false,detailChoice={incident:null,dispatch:'',transfer:'',check:''};
-let shiftBarSig='',unitFilterSig='';
+let shiftBarSig='',unitFilterSig='',listSigs={},routeCache={},checkHold=false,checkValues={},lastCheckIds='';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function t(k){return I[lang][k]||k}
@@ -147,22 +155,23 @@ function initMap(){if(map||typeof maplibregl==='undefined')return;
    map.on('mouseenter',l,()=>map.getCanvas().style.cursor='pointer');
    map.on('mouseleave',l,()=>map.getCanvas().style.cursor='');});
   mapReady=true;renderMap();
-  // Pulzování událostí přes halo vrstvu, bez DOM a bez překreslování markerů.
-  const pulse=ts=>{if(map&&map.getLayer('incidents-halo')){
-    const f=(ts%1400)/1400;
-    map.setPaintProperty('incidents-halo','circle-radius',12+f*16);
-    map.setPaintProperty('incidents-halo','circle-opacity',.35*(1-f));}
-   requestAnimationFrame(pulse);};
-  requestAnimationFrame(pulse);});}
+  // Pulzování událostí jednou za sekundu, žádné překreslování po snímcích.
+  let pulseOn=false;
+  setInterval(()=>{if(map&&map.getLayer('incidents-halo')){pulseOn=!pulseOn;
+    map.setPaintProperty('incidents-halo','circle-radius',pulseOn?24:14);
+    map.setPaintProperty('incidents-halo','circle-opacity',pulseOn?.12:.3);}},1000);});}
 function fmtTime(gm){const h=Math.floor(gm/60)%24,m=Math.floor(gm%60);return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')}
-async function poll(){if(!shiftId)return;const j=await api('state&shift_id='+shiftId,{},'GET');
+function routeSigs(){const o={};Object.entries(routeCache).forEach(([id,v])=>o[id]=v.sig);return o;}
+async function fetchState(){return api('state',{shift_id:shiftId,route_sigs:routeSigs()});}
+async function poll(){if(!shiftId)return;const j=await fetchState();
  if(j.ok){const prevRadio=lastRadio,prevCall=lastCall;state=j;stateAt=performance.now();prepareRoutes();
   const radios=j.radio||[];if(radios.length){const mx=Math.max(...radios.map(r=>+r.id));
    if(prevRadio&&mx>prevRadio){const fresh=radios.filter(r=>+r.id>prevRadio);
     if(fresh.some(r=>r.kind==='call'))callRing();else radioBeep();}
    lastRadio=mx;}
   render();}
- setTimeout(poll,3000);}
+ // Puntíky jednotek stačí aktualizovat jednou za sekundu.
+ setTimeout(poll,1000);}
 function render(){if(!state)return;const s=state.shift;
  $('#headInfo').innerHTML=`<span>🕐 <b>${fmtTime(+s.game_min)}</b></span><span>${esc(s.season)} · ${esc(s.weather)}</span>
   <span>${t('score')} <b>${s.score}</b></span><span>${t('resolved')} <b>${s.resolved}</b></span><span>${t('invite')} <b>${esc(s.invite_code)}</b></span>`;
@@ -176,9 +185,11 @@ function render(){if(!state)return;const s=state.shift;
   <button class="small warn" onclick="endShift()">${state.me.is_host==1?t('endShift'):t('leave')}</button>`;
   $('#speedSel').onchange=e=>api('set_speed',{shift_id:shiftId,speed:+e.target.value});}
  const inc=state.incidents||[];
+ const incSig=inc.map(i=>[i.id,i.status,i.search_active,i.media_state,selIncident].join(':')).join('|');
+ if(incSig!==listSigs.inc){listSigs.inc=incSig;
  $('#incidents').innerHTML=inc.map(i=>`<div class="inc p${i.priority} ${selIncident==i.id?'sel':''}" onclick="selectIncident(${i.id})">
    <b>#${i.id} ${esc(i.title)}</b> <span class="badge ${i.status==='incoming'?'red':''}">${esc(i.status)}</span>
-   <small>${esc(i.city)} · ${esc(i.district)} · P${i.priority}${i.search_active==1?' · 🔎':''}${i.media_state==='pending'?' · 🎤':''}</small></div>`).join('')||'—';
+   <small>${esc(i.city)} · ${esc(i.district)} · P${i.priority}${i.search_active==1?' · 🔎':''}${i.media_state==='pending'?' · 🎤':''}</small></div>`).join('')||'—';}
  const types=[...new Set((state.units||[]).map(u=>u.type))];
  const f=$('#unitFilter');const cur=f.value;
  // Filtr jednotek překresli jen při změně typů a ne při otevřené nabídce.
@@ -186,16 +197,44 @@ function render(){if(!state)return;const s=state.shift;
  if(ufSig!==unitFilterSig&&document.activeElement!==f){
   unitFilterSig=ufSig;
   f.innerHTML='<option value="">Vše / All</option>'+types.map(x=>`<option value="${x}" ${cur===x?'selected':''}>${unitNames[x]||x}</option>`).join('');}
+ const unitsSig=cur+'|'+(state.units||[]).map(u=>u.id+':'+u.status).join('|');
+ if(unitsSig!==listSigs.units){listSigs.units=unitsSig;
  $('#units').innerHTML=(state.units||[]).filter(u=>!cur||u.type===cur).map(u=>
-  `<div class="unit"><span><span class="dot" style="background:${unitColors[u.type]}"></span>${esc(u.callsign)}</span><small>${esc(u.status)}</small></div>`).join('');
- $('#radio').innerHTML=(state.radio||[]).map(r=>`<div><b>${fmtTime(+r.game_min)} ${esc(r.sender)}:</b> ${esc(r.message)}</div>`).join('');
- $('#chat').innerHTML=(state.chat||[]).map(c=>`<div><b>${esc(c.nick)}:</b> ${esc(c.message)}</div>`).join('');
- $('#players').innerHTML=(state.players||[]).map(p=>`<div class="unit"><span>${p.is_host==1?'👑 ':''}${esc(p.nick)} · ${esc(p.district)}</span>
-   <span>${p.score} ${state.me.is_host==1&&p.is_host!=1?`<button class="small warn" onclick="kick(${p.user_id})">✕</button>`:''}</span></div>`).join('');
- renderDetail();renderMap();}
+  `<div class="unit"><span><span class="dot" style="background:${unitColors[u.type]}"></span>${esc(u.callsign)}</span><small>${esc(statusLabel(u.status))}</small></div>`).join('');}
+ const radioSig=(state.radio||[]).length+':'+((state.radio||[]).at(-1)?.id||0);
+ if(radioSig!==listSigs.radio){listSigs.radio=radioSig;
+ $('#radio').innerHTML=(state.radio||[]).map(r=>`<div><b>${fmtTime(+r.game_min)} ${esc(r.sender)}:</b> ${esc(r.message)}</div>`).join('');}
+ const chatSig=(state.chat||[]).length+':'+((state.chat||[]).at(-1)?.id||0);
+ if(chatSig!==listSigs.chat){listSigs.chat=chatSig;
+ $('#chat').innerHTML=(state.chat||[]).map(c=>`<div><b>${esc(c.nick)}:</b> ${esc(c.message)}</div>`).join('');}
+ const playersSig=(state.players||[]).map(p=>[p.user_id,p.score,p.is_npc].join(':')).join('|');
+ if(playersSig!==listSigs.players){listSigs.players=playersSig;
+ $('#players').innerHTML=(state.players||[]).map(p=>`<div class="unit"><span>${p.is_host==1?'👑 ':''}${p.is_npc==1?'🤖 ':''}${esc(p.nick)} · ${esc(p.district)}</span>
+   <span>${p.score} ${state.me.is_host==1&&p.is_host!=1&&p.is_npc!=1?`<button class="small warn" onclick="kick(${p.user_id})">✕</button>`:''}</span></div>`).join('');}
+ renderCheckQueue();renderDetail();renderMap();}
+const statusNames={patrol:'hlídkuje',idle:'volná',enroute:'jede',onscene:'na místě',returning:'návrat',searching:'prohledává okolí'};
+function statusLabel(s){return lang==='cs'?(statusNames[s]||s):s}
+// Malé okno bokem s frontou žádostí o lustraci, ať se neztrácejí v rádiu.
+function renderCheckQueue(){
+ const reqs=(state.incidents||[]).filter(i=>i.check_requested==1&&i.checked!=1);
+ const ids=reqs.map(i=>i.id).join(',');
+ if(ids!==lastCheckIds){if(lastCheckIds&&reqs.some(i=>!lastCheckIds.split(',').includes(String(i.id))))radioBeep();lastCheckIds=ids;}
+ $('#checkPanel').classList.toggle('hidden',!reqs.length);
+ if(checkHold&&$('#checkQueue').contains(document.activeElement))return;
+ const sig=reqs.map(i=>i.id+':'+(checkValues[i.id]??'')).join('|');
+ if(sig===listSigs.checks)return; listSigs.checks=sig;
+ $('#checkQueue').innerHTML=reqs.map(i=>`<div class="checkreq">
+  <b>#${i.id} ${esc(i.title)}</b><small>${esc(i.check_requested_by||'')} · ${esc(i.city)}</small>
+  <div class="row"><input id="checkQ${i.id}" value="${esc(checkValues[i.id]??i.plate??i.person??'')}" placeholder="SPZ / jméno">
+  <button class="small good" onclick="doCheck(${i.id},'checkQ${i.id}')">${t('check')}</button></div></div>`).join('');
+ reqs.forEach(i=>{const el=$('#checkQ'+i.id);if(!el)return;
+  el.addEventListener('focus',()=>checkHold=true);
+  el.addEventListener('input',()=>{checkValues[i.id]=el.value;listSigs.checks='';});
+  el.addEventListener('blur',()=>setTimeout(()=>{if(!$('#checkQueue').contains(document.activeElement))checkHold=false;},0));
+  el.addEventListener('keydown',e=>{if(e.key==='Enter')doCheck(i.id,'checkQ'+i.id);});});}
 window.copyInvite=()=>{navigator.clipboard?.writeText(location.origin+location.pathname+'?invite='+state.shift.invite_code)};
 window.kick=async id=>{await api('kick',{shift_id:shiftId,user_id:id});pollOnce()};
-async function pollOnce(){const j=await api('state&shift_id='+shiftId,{},'GET');if(j.ok){state=j;stateAt=performance.now();prepareRoutes();render()}}
+async function pollOnce(){const j=await fetchState();if(j.ok){state=j;stateAt=performance.now();prepareRoutes();render()}}
 window.endShift=async()=>{if(!confirm(t('endShift')+'?'))return;const j=await api('end_shift',{shift_id:shiftId});
  if(j.report)showModal(`<h2>🏁 ${t('score')}: ${j.report.score} · ${j.report.grade}</h2><p>${t('resolved')}: ${j.report.resolved}</p>`+
   j.report.players.map(p=>`<div>${esc(p.district)}: ${p.score} (${p.resolved} ✓)</div>`).join(''));
@@ -223,21 +262,33 @@ function renderDetail(){const i=(state?.incidents||[]).find(x=>x.id==selIncident
  if(detailHold&&detailChoice.incident==i.id&&$('#dispatchSel'))return;
  if(detailChoice.incident!=i.id)detailChoice={incident:i.id,dispatch:'',transfer:'',check:''};
  const gm=currentGm();
- const target=(i.search_active==1&&i.target_lat)
-  ?routeCoord(i._troute,+i.target_move_start,+i.target_move_end,gm,[+i.target_lng,+i.target_lat])
+ const target=(i.search_active==1&&i.last_seen_lat!=null)
+  ?[+i.last_seen_lng,+i.last_seen_lat]
   :[+i.lng,+i.lat];
- // Volné jednotky seřazené od nejbližší, se vzdáleností vzdušnou čarou.
- const free=(state.units||[]).filter(u=>['patrol','idle','returning'].includes(u.status))
+ // Volné jednotky + hlídky u téhle události (na místě/prohledávající jdou
+ // vždy znovu vyslat), seřazené od nejbližší se vzdáleností vzdušnou čarou.
+ const free=(state.units||[]).filter(u=>['patrol','idle','returning'].includes(u.status)
+   ||(['searching','onscene'].includes(u.status)&&u.incident_id==i.id))
   .map(u=>({u,d:distKm(routeCoord(u._route,+u.move_start,+u.move_end,gm,[+u.lng,+u.lat]),target)}))
   .sort((a,b)=>a.d-b.d);
  const assigned=(state.units||[]).filter(u=>u.incident_id==i.id);
  $('#detail').innerHTML=`<b>#${i.id} ${esc(i.title)}</b> <span class="badge">P${i.priority}</span><span class="badge">${esc(i.status)}</span>
   <p>${esc(i.description)}</p><p>📍 ${esc(i.city)} · ${esc(i.district)}</p>
   ${i.witness?`<p>👁️ ${esc(i.witness)}</p>${carSvg(i)}`:''}
-  ${assigned.length?`<p>🚓 ${assigned.map(u=>esc(u.callsign)).join(', ')}</p>`:''}
+  ${i.search_active==1?`<div class="search-banner">🔎 <b>${t('searchActive')}</b> – ${i.target_known==1?t('searchSeen'):t('searchHidden')}</div>`:''}
+  ${assigned.length?assigned.map(u=>`<div class="assigned-unit"><span>🚓 ${esc(u.callsign)} <small>(${esc(statusLabel(u.status))})</small></span>
+   <span>${u.status!=='enroute'?`<button class="small" onclick="unitSearch(${i.id},${u.id})">${t('searchArea')}</button>
+   <button class="small" onclick="unitReturn(${u.id})">${t('returnBase')}</button>`:''}</span></div>`).join(''):''}
+  <div class="support-btns">
+   <button class="small good" onclick="npcSupport(${i.id},'posily')">🆘 ${t('needBackup')}</button>
+   <button class="small warn" onclick="npcSupport(${i.id},'zasahovka')">⚡ ${t('needSwat')}</button>
+   <button class="small" onclick="npcSupport(${i.id},'psovod')">🐕 ${t('needDog')}</button>
+   <button class="small" onclick="npcSupport(${i.id},'kriminaliste')">🕵️ ${t('needDetectives')}</button>
+   <button class="small" onclick="npcSupport(${i.id},'poradkova')">🛡️ ${t('needRiot')}</button>
+  </div>
   ${i.status==='incoming'?`<button class="small good" onclick="act('accept',${i.id})">${t('accept')}</button>
    <button class="small warn" onclick="act('close_fake',${i.id})">${t('fake')}</button>`:''}
-  <label>${t('dispatch')}</label><select id="dispatchSel">${free.map(({u,d})=>`<option value="${u.id}" ${String(u.id)===detailChoice.dispatch?'selected':''}>${fmtDist(d)} · ${esc(u.callsign)} (${unitNames[u.type]||u.type}, ${esc(u.district)})</option>`).join('')}</select>
+  <label>${i.search_active==1?t('dispatchSearch'):t('dispatch')}</label><select id="dispatchSel">${free.map(({u,d})=>`<option value="${u.id}" ${String(u.id)===detailChoice.dispatch?'selected':''}>${fmtDist(d)} · ${esc(u.callsign)} (${unitNames[u.type]||u.type}, ${esc(u.district)})</option>`).join('')}</select>
   <button class="small" onclick="dispatchUnit(${i.id})">${t('dispatch')}</button>
   <div style="margin-top:8px"><button class="small" onclick="support(${i.id},'ZZS')">🚑 ZZS</button>
   <button class="small" onclick="support(${i.id},'HZS')">🚒 HZS</button></div>
@@ -269,8 +320,20 @@ window.act=async(a,id)=>{detailHold=false;const j=await api(a,{shift_id:shiftId,
 window.dispatchUnit=async id=>{detailHold=false;const j=await api('dispatch',{shift_id:shiftId,incident_id:id,unit_id:+$('#dispatchSel').value});
  if(!j.ok)alert(j.error);pollOnce()};
 window.support=async(id,kind)=>{detailHold=false;const j=await api('support',{shift_id:shiftId,incident_id:id,kind});if(!j.ok)alert(j.error);pollOnce()};
-window.doCheck=async id=>{detailHold=false;const j=await api('check',{shift_id:shiftId,incident_id:id,query:$('#checkQ').value});
+window.doCheck=async(id,inputId)=>{detailHold=false;checkHold=false;
+ const el=document.getElementById(inputId||'checkQ');
+ const j=await api('check',{shift_id:shiftId,incident_id:id,query:el?el.value:''});
+ if(j.result&&j.result!=='no_match')delete checkValues[id];
  alert(j.label||j.result||j.error);pollOnce()};
+window.npcSupport=async(id,kind)=>{detailHold=false;
+ const j=await api('npc_support',{shift_id:shiftId,incident_id:id,kind});
+ if(j.message)alert(j.message);else if(!j.ok)alert(j.error);pollOnce()};
+window.unitSearch=async(id,unitId)=>{detailHold=false;
+ const j=await api('unit_search',{shift_id:shiftId,incident_id:id,unit_id:unitId});
+ if(!j.ok)alert(j.error);pollOnce()};
+window.unitReturn=async unitId=>{detailHold=false;
+ const j=await api('unit_return',{shift_id:shiftId,unit_id:unitId});
+ if(!j.ok)alert(j.error);pollOnce()};
 window.media=async(id,v)=>{detailHold=false;await api('media',{shift_id:shiftId,incident_id:id,statement:v});pollOnce()};
 window.transfer=async id=>{detailHold=false;await api('transfer',{shift_id:shiftId,incident_id:id,to_user_id:+$('#transferSel').value});pollOnce()};
 $('#chatForm').onsubmit=async e=>{e.preventDefault();await api('chat',{shift_id:shiftId,message:e.target.message.value});e.target.reset();pollOnce()};
@@ -286,8 +349,10 @@ function parseRoute(json){try{const pts=JSON.parse(json||'null');
   total+=Math.hypot(dx,dy);cum.push(total);}
  return total>0?{pts,cum,total}:null;}catch(e){return null}}
 function prepareRoutes(){if(!state)return;
- (state.units||[]).forEach(u=>{u._route=parseRoute(u.route_json)});
- (state.incidents||[]).forEach(i=>{i._troute=parseRoute(i.target_route_json)});}
+ (state.units||[]).forEach(u=>{
+  if(u.route_json!==undefined){const r=parseRoute(u.route_json);
+   if(r)routeCache[u.id]={sig:String(u.move_start),route:r};else delete routeCache[u.id];}
+  u._route=(routeCache[u.id]&&routeCache[u.id].sig===String(u.move_start))?routeCache[u.id].route:null;});}
 // Aktuální herní čas dopočítaný mezi polli (1 reálná s = speed/3 herních min).
 function currentGm(){if(!state)return 0;
  const extra=Math.min(6,(performance.now()-stateAt)/1000)*(+state.shift.speed)/3;
@@ -327,10 +392,9 @@ function renderMap(){if(!map||!mapReady||!state)return;
  map.getSource('incidents').setData({type:'FeatureCollection',features:(state.incidents||[]).map(i=>
   pt([+i.lng,+i.lat],{id:+i.id,title:i.title,city:i.city,priority:+i.priority}))});
  map.getSource('targets').setData({type:'FeatureCollection',features:(state.incidents||[])
-  .filter(i=>i.search_active==1&&i.target_lat)
-  .map(i=>pt(routeCoord(i._troute,+i.target_move_start,+i.target_move_end,gm,[+i.target_lng,+i.target_lat]),
+  .filter(i=>i.search_active==1&&i.last_seen_lat!=null)
+  .map(i=>pt([+i.last_seen_lng,+i.last_seen_lat],
    {id:+i.id,title:i.title,city:i.city,priority:+i.priority}))});}
-// Plynulý pohyb po trase mezi polli (jen setData, žádné nové vrstvy).
-(function animateMap(){requestAnimationFrame(animateMap);
- if(map&&mapReady&&state&&shiftId)renderMap();})();
+// Žádná animace po snímcích: puntíky jednotek se posunou krokem při
+// pollu jednou za sekundu, server i prohlížeč mají klid.
 $('#soundBtn').textContent=sound?'🔊':'🔇';applyLang();boot();

@@ -2,7 +2,7 @@
 <html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dispečink PČR MSK</title><link rel="icon" href="assets/icon.svg">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="assets/css/pcr.css?v=4"></head><body>
+<link rel="stylesheet" href="assets/css/pcr.css?v=5"></head><body>
 <header>
  <div class="brand">🚓 <b data-i="title">Dispečink PČR MSK</b><span data-i="subtitle">Operační středisko Policie ČR · Moravskoslezský kraj</span></div>
  <div class="headinfo" id="headInfo"></div>
@@ -53,6 +53,8 @@
 <main id="gameView" class="hidden">
  <aside id="left">
   <div class="panel"><h3>📞 <span data-i="calls">Hovory a události</span></h3><div id="incidents"></div></div>
+  <div class="panel check-panel hidden" id="checkPanel"><h3>🪪 <span data-i="checkQueue">Žádosti o lustraci</span></h3><div id="checkQueue"></div></div>
+  <div class="panel check-panel hidden" id="checkPanel"><h3>🪪 <span data-i="checkQueue">Žádosti o lustraci</span></h3><div id="checkQueue"></div></div>
   <div class="panel"><h3>🚓 <span data-i="units">Jednotky</span></h3>
    <select id="unitFilter"><option value="">Vše / All</option></select><div id="units"></div></div>
  </aside>
@@ -67,5 +69,5 @@
 </main>
 <div id="modal" class="hidden"><div class="card"><div id="modalBody"></div><button id="modalClose" class="primary">OK</button></div></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="assets/js/pcr.js?v=7"></script>
+<script src="assets/js/pcr.js?v=8"></script>
 </body></html>
