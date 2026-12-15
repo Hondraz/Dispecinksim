@@ -14,7 +14,9 @@ A full web-based police dispatch game in the style of *112 Operator*, set in the
 
 - 👮 Police only — ambulance (ZZS) and fire (HZS) are support buttons departing from real MSK bases/stations
 - 🚓 Realistic forces: OOP patrols randomly patrol their area and can stumble on incidents, traffic + public-order per district, **one SWAT team for the whole region**, limited shared dog handlers and detectives
-- 📞 Incidents: traffic accidents incl. hit-and-run, burglary, noise, fights, wanted persons, violence, car theft, mass events, armed offender, missing persons, rare (~1:100) fake/prank calls with no point loss
+- 📞 Incidents: a large catalogue (80+ types) — traffic accidents incl. hit-and-run, burglary, noise, fights, wanted persons, violence, car theft, mass events, armed offender, missing persons, drug operations, ammunition finds, barricades, missing children, robberies, gas leaks, illegal street racing, copper theft, drunk cyclists, tram/train crashes, fake banknotes, cemetery vandalism, lost wallet/documents, vehicle eCall with airbag/occupant/heading data, mobile panic button with exact location and many more; rare (~1:100) fake/prank calls with no point loss
+- 🍺 Alcohol checkpoints: on Friday/Saturday evenings and nights traffic police set up checkpoints, driver checks appear in the side window, drunk drivers are detained and escorted automatically; the unit can be recalled to an accident anytime
+- 🤝 Unit consent: NPC dispatchers (and colleagues) send one nearest suitable unit — a unit from a human player's district only leaves after that player's confirmation in the side window
 - 🔎 Checks (lustration) of plates and persons as a registry report (ROB/PATROS/driver register/CIS for persons, PATRMV/vehicle register for cars — green negative, red hit); witness car image (SVG) with a plate to read, declared searches with a hidden static target revealed by witness/patrol sightings, side window with check requests
 - 🆘 Patrols can request backup at bigger incidents — the request lights up in a side window, one click sends the nearest free patrol; detained persons are escorted to the nearest OOP automatically
 - 🗂️ Incidents grouped by district (your district first, NPC districts collapsed)
@@ -80,7 +82,9 @@ Plná webová hra dispečinku Policie ČR na styl *112 Operator* pro Moravskosle
 
 - 👮 Jen policie — ZZS a HZS jsou tlačítka podpory, vyjíždí z reálných základen/stanic MSK
 - 🚓 Realistické síly: hlídky OOP náhodně hlídkují a mohou samy narazit na událost, dopravka a pořádková podle okresů, **zásahovka jen 1 pro celý kraj**, omezení sdílení psovodi a kriminalisté
-- 📞 Události: nehody i s ujetím, vloupání, rušení klidu, rvačky, hledané osoby, násilí, krádeže aut, hromadné akce, ozbrojený pachatel, pohřešované osoby, vzácné (~1:100) falešné hovory bez ztráty bodů
+- 📞 Události: velký katalog (80+ typů) — nehody i s ujetím, vloupání, rušení klidu, rvačky, hledané osoby, násilí, krádeže aut, hromadné akce, ozbrojený pachatel, pohřešované osoby, drogové akce, nález munice, barikády, pohřešované děti, přepadení, únik plynu, nelegální závody, krádež mědi, opilí cyklisté, nehody s tramvají/vlakem, falešné bankovky, vandalismus na hřbitově, nalezená peněženka a doklady, eCall z auta s daty o airbazích/posádce/směru, tísňové tlačítko v mobilu s přesnou polohou a mnoho dalších; vzácné (~1:100) falešné hovory bez ztráty bodů
+- 🍺 Alkoholové kontroly: v pátek a sobotu večer a v noci si dopravka sama postaví kontrolu, lustrace řidičů chodí do bočního okna, opilý řidič je zadržen a automaticky odvezen; jednotku lze kdykoliv odvolat na nehodu
+- 🤝 Potvrzení jednotky: NPC dispečeři (i kolegové) posílají jednu nejbližší vhodnou jednotku — jednotka z okresu lidského hráče vyjede až po jeho potvrzení v bočním okně
 - 🔎 Lustrace SPZ a osob jako výpis z registrů (u osoby ROB/PATROS/registr řidičů/CIS, u auta PATRMV/registr vozidel — zeleně negativní, červeně nález); obrázek vozidla svědka (SVG) s SPZ k přečtení, vyhlášené pátrání se skrytým statickým cílem, který odhalí zahlédnutí svědkem/hlídkou, okno bokem s žádostmi o lustraci
 - 🆘 Hlídka si u větší události může vyžádat posily — žádost svítí v bočním okně, jedním kliknutím pošleš nejbližší volnou hlídku; zadrženou osobu hlídka sama odveze na nejbližší OOP
 - 🗂️ Události roztříděné podle okresu (tvůj okres nahoře, NPC okresy sbalené)

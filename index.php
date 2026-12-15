@@ -2,7 +2,7 @@
 <html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dispečink PČR MSK</title><link rel="icon" href="assets/icon.svg">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="assets/css/pcr.css?v=6"></head><body>
+<link rel="stylesheet" href="assets/css/pcr.css?v=7"></head><body>
 <header>
  <div class="brand">🚓 <b data-i="title">Dispečink PČR MSK</b><span data-i="subtitle">Operační středisko Policie ČR · Moravskoslezský kraj</span></div>
  <div class="headinfo" id="headInfo"></div>
@@ -43,6 +43,11 @@
    <option value="storm" data-i="storm">Bouřka</option><option value="snow" data-i="snow">Sníh</option>
    <option value="ice" data-i="ice">Náledí</option><option value="fog" data-i="fog">Mlha</option></select></label>
   <label><span data-i="startHour">Začátek směny (hodina)</span><input name="start_hour" type="number" min="0" max="23" value="8"></label>
+  <label><span data-i="startDow">Den v týdnu</span><select name="start_dow">
+   <option value="1">Pondělí / Monday</option><option value="2">Úterý / Tuesday</option>
+   <option value="3">Středa / Wednesday</option><option value="4">Čtvrtek / Thursday</option>
+   <option value="5" selected>Pátek / Friday</option><option value="6">Sobota / Saturday</option>
+   <option value="7">Neděle / Sunday</option></select></label>
   <button class="primary" data-i="startShift">Začít směnu</button></form>
  <h3 data-i="joinShift">Připojit se ke směně kolegy</h3>
  <form id="joinForm" class="grid"><label><span data-i="inviteCode">Invite kód</span><input name="invite_code" required></label>
@@ -53,6 +58,7 @@
 <main id="gameView" class="hidden">
  <aside id="left">
   <div class="panel"><h3>📞 <span data-i="calls">Hovory a události</span></h3><div id="incidents"></div></div>
+  <div class="panel support-panel hidden" id="supportPanel"><h3>🤝 <span data-i="supportQueue">Žádosti o jednotku z tvého okresu</span></h3><div id="supportQueue"></div></div>
   <div class="panel backup-panel hidden" id="backupPanel"><h3>🆘 <span data-i="backupQueue">Žádosti o posily</span></h3><div id="backupQueue"></div></div>
   <div class="panel check-panel hidden" id="checkPanel"><h3>🪪 <span data-i="checkQueue">Žádosti o lustraci</span></h3><div id="checkQueue"></div></div>
   <div class="panel"><h3>🚓 <span data-i="units">Jednotky</span></h3>
@@ -69,5 +75,5 @@
 </main>
 <div id="modal" class="hidden"><div class="card"><div id="modalBody"></div><button id="modalClose" class="primary">OK</button></div></div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-<script src="assets/js/pcr.js?v=9"></script>
+<script src="assets/js/pcr.js?v=10"></script>
 </body></html>

@@ -92,3 +92,12 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px;borde
 table.registry td{padding:8px 6px}
 tr.reg-neg td{color:#86efac}
 tr.reg-hit td{color:#fca5a5;background:rgba(127,29,29,.25)}
+
+/* Žádosti o jednotku z tvého okresu – potvrzení hráče. */
+#left .support-panel{flex:0 1 auto;max-height:42%;border-color:#f59e0b;background:#1c1606}
+.supportreq{border:1px solid #b45309;background:#2a1e08;border-radius:9px;padding:8px;margin:7px 0}
+.supportreq b{color:#fcd34d}.supportreq small{display:block;color:#e7d8b3;margin:2px 0 6px}
+.supportreq button{margin-right:6px}
+/* Výpis eCall / tísňového tlačítka v detailu. */
+.ecall-box{border:1px solid #0ea5e9;background:#08202e;border-radius:9px;padding:9px;margin:8px 0}
+.ecall-box b{color:#7dd3fc}

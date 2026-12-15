@@ -81,6 +81,95 @@ function npcNameFor(PDO $pdo, int $shiftId, string $district): string {
     $q=$pdo->prepare('SELECT u.nick FROM pcr_shift_players p JOIN pcr_users u ON u.id=p.user_id WHERE p.shift_id=? AND p.is_npc=1 LIMIT 1');
     $q->execute([$shiftId]); return (string)($q->fetchColumn() ?: 'Operační středisko');
 }
+
+// Den v týdnu směny (ISO 1=Po .. 7=Ne) podle startovního dne a herního času.
+function shiftDow(array $shift, float $gm): int {
+    $start=max(1,min(7,(int)($shift['start_dow'] ?? 5)));
+    return (($start-1 + (int)floor(max(0.0,$gm)/1440)) % 7) + 1;
+}
+// Lidský operační daného okresu (null = okres řídí NPC).
+function humanOfDistrict(PDO $pdo, int $shiftId, string $district): ?array {
+    $q=$pdo->prepare('SELECT p.user_id,u.nick FROM pcr_shift_players p JOIN pcr_users u ON u.id=p.user_id
+        WHERE p.shift_id=? AND p.district=? AND p.is_npc=0 LIMIT 1');
+    $q->execute([$shiftId,$district]); $r=$q->fetch(); return $r ?: null;
+}
+function unitKindLabel(string $type): string {
+    return ['oop'=>'hlídku','dopravka'=>'dopravku','poradkova'=>'pořádkovou jednotku',
+        'zasahovka'=>'zásahovku','psovod'=>'psovoda','kriminaliste'=>'kriminalisty'][$type] ?? 'jednotku';
+}
+// Jednotka smí vyjet bez potvrzení jen z NPC okresu nebo z okresu
+// žadatele. Z okresu jiného lidského hráče jede až po jeho potvrzení
+// v bočním okně – NPC (ani kolega) mu nesmí sebrat všechny jednotky.
+// Vrátí 'sent' | 'pending' | 'busy'.
+function dispatchWithConsent(PDO $pdo, array $shift, array $inc, array $unit, string $kind,
+                             string $requesterNick, ?int $requesterUserId, float $gm): string {
+    $shiftId=(int)$shift['id'];
+    $owner=humanOfDistrict($pdo,$shiftId,(string)$unit['district']);
+    $needsConsent=$owner && (int)$owner['user_id']!==($requesterUserId ?? -1);
+    if ($needsConsent) {
+        // Jedna čekající žádost na událost+druh jednotky stačí.
+        $q=$pdo->prepare("SELECT id FROM pcr_support_requests WHERE shift_id=? AND incident_id=? AND kind=? AND status='pending'");
+        $q->execute([$shiftId,$inc['id'],$kind]);
+        if ($q->fetch()) return 'pending';
+        $pdo->prepare('INSERT INTO pcr_support_requests(shift_id,incident_id,unit_id,kind,from_nick,from_district,to_user_id,created_min)
+            VALUES(?,?,?,?,?,?,?,?)')
+            ->execute([$shiftId,$inc['id'],$unit['id'],$kind,$requesterNick,$inc['district'],$owner['user_id'],$gm]);
+        radio($pdo,$shiftId,$requesterNick,
+            'Žádám '.$owner['nick'].' o povolení vyslat '.unitKindLabel($unit['type'])
+            .' ('.$unit['callsign'].') z jeho okresu na událost #'.$inc['id'].' ('.$inc['title'].', '.$inc['city'].'). Čekám na potvrzení.',$gm,'call');
+        return 'pending';
+    }
+    if (!in_array($unit['status'],['patrol','idle','returning','checkpoint'],true)) return 'busy';
+    if (!empty($unit['pend_lat']) && ($unit['pend_status']??'')!=='patrol') return 'busy';
+    $tlat=($inc['search_active'] && $inc['last_seen_lat']!==null)?(float)$inc['last_seen_lat']:(float)$inc['lat'];
+    $tlng=($inc['search_active'] && $inc['last_seen_lng']!==null)?(float)$inc['last_seen_lng']:(float)$inc['lng'];
+    closeCheckpointIfAny($pdo,$unit,$gm);
+    $res=moveUnit($pdo,$unit,$tlat,$tlng,$gm,'enroute',(int)$inc['id'],$shift['weather'] ?? 'clear',false);
+    $pdo->prepare('UPDATE pcr_incidents SET status=IF(status IN ("incoming","accepted"),"dispatched",status) WHERE id=?')
+        ->execute([$inc['id']]);
+    radio($pdo,$shiftId,$requesterNick,'Vysílám '.$unit['callsign'].' na událost #'.$inc['id']
+        .($res?' (po silnici '.number_format($res['km'],1,',',' ').' km, dojezd cca '.max(1,(int)round($res['eta_min'])).' min).'
+              :', čeká na trasu po silnicích.'),$gm);
+    return 'sent';
+}
+// Dopravka z alkoholové / silniční kontroly jde kdykoliv odvolat:
+// kontrola se uzavře a jednotka jede na novou událost.
+function closeCheckpointIfAny(PDO $pdo, array $unit, float $gm): void {
+    if (empty($unit['incident_id'])) return;
+    if (!in_array($unit['status'],['checkpoint','onscene'],true)) return;
+    $q=$pdo->prepare('SELECT id,type FROM pcr_incidents WHERE id=?'); $q->execute([$unit['incident_id']]);
+    $inc=$q->fetch();
+    if ($inc && in_array($inc['type'],['alcohol_check','road_check'],true)) {
+        $pdo->prepare('UPDATE pcr_incidents SET status="closed",check_requested=0 WHERE id=?')->execute([$inc['id']]);
+        radio($pdo,(int)$unit['shift_id'],$unit['callsign'],
+            'Kontrolu #'.$inc['id'].' ukončujeme, jedeme na novou událost.',$gm);
+    }
+}
+// Kandidáti na vyslání seřazení od nejbližšího; okres události má přednost,
+// po zamítnutí žádosti se okresy lidských hráčů vynechají.
+function unitCandidates(PDO $pdo, int $shiftId, array $inc, array $types, float $gm, string $kind): array {
+    $tlat=($inc['search_active'] && $inc['last_seen_lat']!==null)?(float)$inc['last_seen_lat']:(float)$inc['lat'];
+    $tlng=($inc['search_active'] && $inc['last_seen_lng']!==null)?(float)$inc['last_seen_lng']:(float)$inc['lng'];
+    $q=$pdo->prepare("SELECT COUNT(*) FROM pcr_support_requests WHERE shift_id=? AND incident_id=? AND kind=? AND status='rejected'");
+    $q->execute([$shiftId,$inc['id'],$kind]); $wasRejected=(int)$q->fetchColumn()>0;
+    $humans=[];
+    $hq=$pdo->prepare('SELECT district FROM pcr_shift_players WHERE shift_id=? AND is_npc=0');
+    $hq->execute([$shiftId]); foreach($hq->fetchAll(PDO::FETCH_COLUMN) as $d) $humans[$d]=true;
+    $s=$pdo->prepare('SELECT * FROM pcr_units WHERE shift_id=?'); $s->execute([$shiftId]);
+    $out=[];
+    foreach($s->fetchAll() as $u){
+        if (!in_array($u['type'],$types,true)) continue;
+        if (!in_array($u['status'],['patrol','idle','returning','checkpoint'],true)) continue;
+        if (!empty($u['pend_lat']) && ($u['pend_status']??'')!=='patrol') continue;
+        if ((int)($u['incident_id']??0)===(int)$inc['id']) continue;
+        if ($wasRejected && isset($humans[$u['district']]) && $u['district']!==$inc['district']) continue;
+        [$ulat,$ulng]=unitPos($u,$gm);
+        $score=distKm($ulat,$ulng,$tlat,$tlng) + ($u['district']===$inc['district'] ? 0 : 18);
+        $out[]=[$score,$u];
+    }
+    usort($out,fn($a,$b)=>$a[0]<=>$b[0]);
+    return array_map(fn($r)=>$r[1],$out);
+}
 function districtForCity(string $city): string {
     $map = ['Ostrava'=>'Ostrava','Opava'=>'Opava','Vítkov'=>'Opava','Hlučín'=>'Opava','Dolní Benešov - Zábřeh'=>'Opava',
       'Karviná'=>'Karviná','Havířov'=>'Karviná','Bohumín'=>'Karviná','Orlová'=>'Karviná','Český Těšín'=>'Karviná',
@@ -260,112 +349,243 @@ function seedUnits(PDO $pdo, int $shiftId, float $gm): void {
     $add('kriminaliste','Kriminalisté Nový Jičín','Nový Jičín','SKPV Nový Jičín',49.5978,18.0062,'idle');
 }
 // ---------- generátor událostí ----------
-function incidentTypes(string $season,string $weather,int $hour): array {
-    $night = $hour>=22 || $hour<6; $summer=$season==='summer'; $winter=$season==='winter';
-    // type, váha, priorita, minuty na místě, specialista, podpora, body
-    $t=[
-     ['traffic', $winter?26:16, 2, 35, 'dopravka', null, 140],
-     ['hitrun', 8, 2, 30, 'dopravka', null, 220],
-     ['burglary', $night?20:10, 2, 40, 'kriminaliste', null, 200],
-     ['noise', $night?20:6, 4, 15, null, null, 70],
-     ['fight', $summer||$night?18:9, 2, 25, null, 'ZZS', 150],
-     ['wanted', 8, 2, 25, null, null, 180],
-     ['violence', 9, 1, 40, 'kriminaliste', 'ZZS', 240],
-     ['car_theft', 9, 3, 30, 'kriminaliste', null, 180],
-     ['drunk', $night?14:4, 4, 15, null, null, 70],
-     ['mass', 4, 2, 60, 'poradkova', null, 260],
-     ['armed', 2, 1, 50, 'zasahovka', 'ZZS', 400],
-     ['missing', 5, 2, 45, 'psovod', null, 220],
-     ['fire_support', $weather==='storm'?8:3, 2, 40, null, 'HZS', 160],
-    ];
-    // Počasí a doprava: mokro/sníh/led = znatelně víc nehod,
-    // hezky a sucho = míň nehod a rychlejší dojezdy (weatherFactor).
-    if ($weather==='ice') $t[0][1]+=36;
-    elseif ($weather==='snow') $t[0][1]+=30;
-    elseif ($weather==='storm') $t[0][1]+=18;
-    elseif ($weather==='rain') $t[0][1]+=14;
-    elseif ($weather==='fog') $t[0][1]+=10;
-    elseif ($weather==='clear') $t[0][1]=max(6,$t[0][1]-4);
-    return $t;
+// Katalog případů: [typ, váha, priorita, minuty na místě, specialista,
+// podpora, body, titulek CZ, popis CZ, titulek EN, popis EN, volby].
+// Volby: night/day/evening/weekend/weekday/summer/winter/storm = násobič
+// váhy, summer_only, plate/person = lustrace, check = možné výsledky,
+// detained = zadržení + automatická eskorta, search = pátrání,
+// cities = jen tato města, media = šance na média %, ecall/panic = data.
+function incidentCatalog(): array { return [
+['traffic',16,2,35,'dopravka',null,140,'Dopravní nehoda','Volající hlásí dopravní nehodu, provoz je omezený.','Traffic accident','Caller reports a traffic accident, traffic is restricted.',['plate'=>1,'check'=>['clean','clean','fine','driving_ban']]],
+['hitrun',8,2,30,'dopravka',null,220,'Nehoda s ujetím','Svědek viděl vozidlo, které po nehodě ujelo.','Hit-and-run accident','A witness saw a vehicle flee after the accident.',['plate'=>1,'check'=>['stolen','wanted_person','driving_ban','clean','clean'],'search'=>1,'detained'=>1]],
+['burglary',12,2,40,'kriminaliste',null,200,'Vloupání','Majitel našel vypáčené dveře, pachatel mohl být ještě uvnitř.','Burglary','Owner found a forced door, the offender may still be inside.',['night'=>2,'detained'=>1]],
+['noise',8,4,15,null,null,70,'Rušení nočního klidu','Sousedé si stěžují na hlasitou hudbu a křik.','Noise disturbance','Neighbours complain about loud music and shouting.',['night'=>3]],
+['fight',11,2,25,null,'ZZS',150,'Rvačka','Skupina osob se pere před podnikem.','Fight','A group of people is fighting outside a venue.',['night'=>2,'detained'=>1,'person'=>1,'check'=>['wanted_person','clean','clean']]],
+['wanted',8,2,25,null,null,180,'Hledaná osoba','Občan poznal hledanou osobu.','Wanted person','A citizen recognised a wanted person.',['plate'=>1,'person'=>1,'check'=>['wanted_person','wanted_person','clean'],'search'=>1,'detained'=>1]],
+['violence',9,1,40,'kriminaliste','ZZS',240,'Násilí / napadení','Nahlášeno napadení, zraněná osoba na místě.','Violence / assault','Assault reported, injured person on scene.',['person'=>1,'check'=>['wanted_person','clean','clean'],'detained'=>1]],
+['car_theft',9,3,30,'kriminaliste',null,180,'Krádež vozidla','Majitel nenašel své vozidlo na parkovišti.','Vehicle theft','Owner cannot find their vehicle in the car park.',['plate'=>1,'check'=>['stolen'],'search'=>1,'detained'=>1]],
+['drunk',7,4,15,null,'ZZS',70,'Opilá osoba','Osoba leží na chodníku a nereaguje na oslovení.','Intoxicated person','A person is lying on the pavement, not responding.',['night'=>3]],
+['armed',1.2,1,50,'zasahovka','ZZS',400,'Ozbrojený pachatel','Hlášen muž se zbraní, lidé utíkají z místa.','Armed offender','Man with a weapon reported, people fleeing.',['detained'=>1,'media'=>50]],
+['missing',5,2,45,'psovod',null,220,'Pátrání po osobě','Rodina pohřešuje blízkou osobu, naposledy viděna v okolí.','Missing person','Family is missing a loved one, last seen nearby.',['person'=>1,'check'=>['clean','clean'],'search'=>1]],
+['fire_support',3,2,40,null,'HZS',160,'Požár / technická událost','Hlášen kouř a plameny, policie má zajistit okolí.','Fire / technical incident','Smoke and flames reported, police to secure the area.',[]],
+['drugs',2.2,2,55,'kriminaliste',null,380,'Drogová akce','Kriminalisté mají tip na varnu, pěstírnu nebo dealera. Žádají zásahovku a pořádkovou na zajištění okolí.','Drug operation','Detectives have a tip on a drug lab, grow house or dealer. They request SWAT and public-order units to secure the area.',['detained'=>1,'person'=>1,'check'=>['wanted_person','clean'],'media'=>30]],
+['ecall',4,2,35,'dopravka','ZZS',220,'eCall z vozidla','Automatické tísňové volání z vozidla po nárazu. Data z auta jsou v detailu události.','Vehicle eCall','Automatic emergency call from a vehicle after a crash. Car data is in the incident detail.',['plate'=>1,'check'=>['clean','clean','fine','driving_ban'],'ecall'=>1]],
+['panic_button',4,2,25,null,null,180,'Tísňové tlačítko v mobilu','Volající stiskl tísňové tlačítko v mobilu, přesná poloha je na mapě. Hovor je krátký a nejasný.','Mobile panic button','Caller pressed the panic button in their phone, exact location is on the map. The call is short and unclear.',['person'=>1,'check'=>['clean','clean','wanted_person'],'panic'=>1]],
+['lost_wallet',4,4,15,null,null,90,'Nalezená peněženka a doklady','Hlídka / občan našel ztracenou peněženku s doklady. Lustruj majitele a zajisti předání.','Lost wallet and documents','A patrol / citizen found a lost wallet with documents. Check the owner and arrange handover.',['person'=>1,'check'=>['clean','clean','clean','wanted_person'],'day'=>1]],
+['ammunition',1.2,2,45,null,'HZS',300,'Nález munice / podezřelé zavazadlo','Nalezena munice nebo podezřelé zavazadlo, okolí je třeba uzavřít a přivolat pyrotechnika.','Ammunition / suspicious luggage','Ammunition or suspicious luggage found, cordon the area and call the bomb squad.',[]],
+['barricade',0.8,1,60,'zasahovka','ZZS',450,'Barikáda a vyjednavač','Osoba se zabarikádovala a vyhrožuje, na místě je potřeba vyjednavač a zásahovka.','Barricade and negotiator','A person has barricaded themselves and is threatening, negotiator and SWAT needed.',['detained'=>1,'person'=>1,'check'=>['wanted_person','clean'],'media'=>60]],
+['missing_child',1.5,1,60,'psovod',null,400,'Pohřešované dítě','Pohřešuje se dítě, rozjíždí se velká pátrací akce s psovody.','Missing child','A child is missing, a large search with dog handlers is starting.',['person'=>1,'check'=>['clean'],'search'=>1,'media'=>40]],
+['car_theft_parking',5,3,30,'kriminaliste',null,190,'Krádež auta z parkoviště','Z parkoviště zmizelo auto, majitel hlásí SPZ, vyhlásit pátrání.','Car stolen from car park','A car vanished from a car park, owner reports the plate, declare a search.',['plate'=>1,'check'=>['stolen'],'search'=>1,'detained'=>1]],
+['fan_fight',2,2,40,'poradkova','ZZS',260,'Rvačka fanoušků po zápase','Fanoušci se po zápase perou u stadionu a na cestě k nádraží.','Fan fight after a match','Fans are fighting after the match near the stadium and station.',['weekend'=>4,'evening'=>2,'detained'=>1,'media'=>40]],
+['cottage_burglary',5,3,35,'kriminaliste',null,180,'Vloupání do chaty a garáže','Vypáčená chata / garáž, majitel zjistil škodu při příjezdu.','Cottage / garage burglary','Forced cottage / garage, owner discovered the damage on arrival.',['detained'=>1]],
+['graffiti',4,4,15,null,null,90,'Sprejer při činu','Svědci vidí sprejera malovat na zeď, pachatel je ještě na místě.','Graffiti artist caught in the act','Witnesses see a graffiti artist spraying a wall, still on scene.',['night'=>2,'detained'=>1,'person'=>1,'check'=>['clean','wanted_person']]],
+['drunk_driver',4,2,25,'dopravka',null,240,'Opilý řidič kličkuje po silnici','Svědek hlásí auto kličkující po silnici, řidič je zřejmě opilý.','Drunk driver weaving on the road','Witness reports a car weaving on the road, driver apparently drunk.',['plate'=>1,'check'=>['drunk_driver','drunk_driver','driving_ban','clean'],'search'=>1,'detained'=>1,'night'=>2,'weekend'=>2]],
+['animal_hit',5,3,20,'dopravka',null,110,'Sražená zvěř','Na silnici leží sražená zvěř, provoz je omezený.','Animal hit on the road','A hit animal lies on the road, traffic is restricted.',['plate'=>1,'check'=>['clean','clean','fine']]],
+['fallen_tree',3,3,30,null,'HZS',130,'Spadlý strom / zaplavená silnice','Spadlý strom nebo voda na silnici blokuje provoz, potřeba HZS.','Fallen tree / flooded road','A fallen tree or water blocks the road, fire brigade needed.',['storm'=>4]],
+['domestic_children',4,1,45,'kriminaliste','ZZS',320,'Domácí násilí s dětmi v bytě','Z bytu je slyšet křik a pláč dětí, sousedé volají policii.','Domestic violence with children at home','Shouting and children crying from a flat, neighbours call the police.',['night'=>2,'detained'=>1,'person'=>1,'check'=>['wanted_person','clean']]],
+['shop_theft',7,3,20,null,null,120,'Krádež v obchodě','Ostraha obchodu drží pachatele krádeže a čeká na hlídku.','Shoplifting','Store security is holding a shoplifter and waiting for a patrol.',['day'=>2,'detained'=>1,'person'=>1,'check'=>['wanted_person','clean','clean']]],
+['robbery',1.5,1,50,'kriminaliste','ZZS',420,'Přepadení benzínky / herny','Přepadená benzínka nebo herna, pachatel utekl, obsluha je v šoku.','Petrol station / arcade robbery','Petrol station or arcade robbed, offender fled, staff in shock.',['night'=>2,'detained'=>1,'search'=>1,'plate'=>1,'check'=>['stolen','wanted_person','clean'],'media'=>50]],
+['escape_facility',2,2,45,'psovod',null,260,'Útěk z léčebny / dětského domova','Z léčebny nebo dětského domova utekla osoba, pátrání v okolí.','Escape from treatment facility / children home','A person escaped from a facility, search in the area.',['person'=>1,'check'=>['clean','wanted_person'],'search'=>1]],
+['bridge_suicide',1,1,55,'zasahovka','HZS',420,'Osoba na mostě','Osoba stojí na mostě a vyhrožuje skokem, potřeba vyjednavač a hasiči.','Person on a bridge','A person stands on a bridge threatening to jump, negotiator and firefighters needed.',['person'=>1,'check'=>['clean'],'media'=>40]],
+['gas_leak',1.5,1,45,null,'HZS',340,'Únik plynu a evakuace domu','V domě je cítit plyn, probíhá evakuace, policie uzavírá okolí.','Gas leak and house evacuation','Gas smell in a house, evacuation under way, police cordon the area.',['media'=>40]],
+['street_racing',2.5,2,30,'dopravka',null,240,'Nelegální závody aut','V noci se na okraji města závodí auta, svědci hlásí SPZ.','Illegal street racing','Cars are racing at night on the edge of town, witnesses report plates.',['night'=>4,'weekend'=>3,'plate'=>1,'check'=>['driving_ban','fine','clean'],'detained'=>1]],
+['poaching',2,3,35,null,null,150,'Pytláctví a krádež dřeva','V lese jsou pytláci / zloději dřeva s vozidlem.','Poaching and timber theft','Poachers / timber thieves with a vehicle in the forest.',['plate'=>1,'check'=>['clean','fine','stolen'],'detained'=>1]],
+['senior_scam',3,3,25,'kriminaliste',null,200,'Podvodný telefonát seniorovi','Seniorovi volá falešný bankéř / policista, hlídka jede zkontrolovat situaci.','Scam call to a senior','A fake banker / policeman is calling a senior, patrol goes to check.',['day'=>2,'person'=>1,'check'=>['clean']]],
+['lost_tourist',2,2,55,'psovod','HZS',300,'Ztracený turista v horách','Turista se ztratil v Beskydech / Jeseníkách, pátrání s psovody a hasiči.','Lost tourist in the mountains','A tourist is lost in the Beskydy / Jeseníky mountains, search with dogs and firefighters.',['person'=>1,'check'=>['clean'],'search'=>1,'cities'=>['Frenštát pod Radhoštěm','Frýdlant nad Ostravicí','Jablunkov','Rýmařov','Vrbno pod Pradědem','Bruntál']]],
+['copper_theft',3,3,35,'kriminaliste',null,190,'Krádež měděných kabelů a kolejnic','Zloději kradou měděné kabely / kolejnice, na místě je vozidlo.','Copper cable and rail theft','Thieves are stealing copper cables / rails, a vehicle is on scene.',['night'=>2,'plate'=>1,'check'=>['stolen','clean','fine'],'detained'=>1]],
+['illegal_dump',3,4,20,null,'HZS',100,'Nelegální skládka a pálení odpadu','Někdo vysypal odpad a pálí ho, kouř obtěžuje okolí.','Illegal dumping and waste burning','Someone dumped waste and is burning it, smoke bothering the area.',[]],
+['pub_fight',5,2,25,null,'ZZS',170,'Rvačka v hospodě / na diskotéce','V hospodě / na diskotéce se strhla rvačka, létají židle.','Fight in a pub / disco','A fight broke out in a pub / disco, chairs are flying.',['night'=>4,'weekend'=>3,'detained'=>1,'person'=>1,'check'=>['wanted_person','clean']]],
+['dog_attack',3,2,25,null,'ZZS',190,'Agresivní pes a pokousání','Volně pobíhající agresivní pes pokousal člověka.','Aggressive dog bite','A loose aggressive dog bit a person.',['person'=>1,'check'=>['clean','fine']]],
+['child_in_car',1.5,1,20,null,'HZS',360,'Dítě zamčené v autě na slunci','Dítě je zamčené v rozpáleném autě, každá minuta rozhoduje.','Child locked in a car in the sun','A child is locked in a hot car, every minute counts.',['summer_only'=>1,'day'=>3,'plate'=>1,'check'=>['clean','fine'],'media'=>30]],
+['alzheimer_senior',2.5,2,50,'psovod',null,300,'Senior s Alzheimerem odešel z domu','Senior s Alzheimerem odešel z domu a neví, kde je. Pátrání v okolí.','Senior with Alzheimer left home','A senior with Alzheimer left home and does not know where they are. Search nearby.',['person'=>1,'check'=>['clean'],'search'=>1]],
+['fake_banknote',2.5,3,25,'kriminaliste',null,180,'Falešná bankovka v obchodě','V obchodě zaplatili falešnou bankovkou, pokladní zadržela osobu.','Fake banknote in a shop','A fake banknote was used in a shop, cashier detained the person.',['day'=>2,'detained'=>1,'person'=>1,'check'=>['wanted_person','clean']]],
+['bike_theft',5,3,20,null,null,120,'Krádež jízdních kol a elektrokoloběžek','Zloděj krade kola / elektrokoloběžky u nádraží a obchodů.','Bicycle and e-scooter theft','A thief is stealing bikes / e-scooters near the station and shops.',['detained'=>1,'person'=>1,'check'=>['wanted_person','clean','clean']]],
+['cemetery_vandalism',2,3,30,'kriminaliste',null,170,'Vandalismus na hřbitově a pomnících','Na hřbitově jsou poničené hroby a pomníky.','Cemetery and memorial vandalism','Graves and memorials damaged at the cemetery.',['night'=>2,'detained'=>1]],
+['drunk_cyclist',4,3,15,'dopravka',null,110,'Opilý cyklista / koloběžkář','Opilý cyklista / koloběžkář kličkuje po silnici a ohrožuje provoz.','Drunk cyclist / scooter rider','A drunk cyclist / scooter rider weaves on the road endangering traffic.',['night'=>2,'weekend'=>2,'person'=>1,'check'=>['drunk_driver','fine','clean'],'detained'=>1]],
+['tram_train_crash',0.8,1,55,'dopravka','HZS',450,'Nehoda s tramvají / vlakem na přejezdu','Srážka auta s tramvají nebo vlakem na přejezdu, provoz stojí.','Tram / train level-crossing crash','Car collided with a tram or train at a crossing, traffic stopped.',['plate'=>1,'check'=>['clean','fine','driving_ban'],'media'=>70,'cities'=>['Ostrava','Opava','Karviná','Havířov','Frýdek-Místek','Nový Jičín','Bohumín','Český Těšín']]],
+['diesel_spill',1.2,2,45,'dopravka','HZS',320,'Únik nafty z cisterny','Z cisterny uniká nafta na silnici, hrozí ekologická škoda a smyk.','Diesel spill from a tanker','Diesel is leaking from a tanker onto the road, environmental and skid risk.',['plate'=>1,'check'=>['clean','fine'],'media'=>40]],
+['car_fire',2.5,2,35,null,'HZS',240,'Požár auta a garáže','Hoří auto / garáž, policie uzavírá okolí pro hasiče.','Car and garage fire','A car / garage is on fire, police cordon the area for firefighters.',['plate'=>1,'check'=>['stolen','clean','clean']]],
+['school_burglary',2.5,2,40,'kriminaliste',null,240,'Vloupání do školy a úřadu','Vloupání do školy / úřadu, alarm hlásí pohyb uvnitř.','School / office burglary','Break-in at a school / office, alarm reports movement inside.',['night'=>2,'detained'=>1]],
+['online_threats',3,2,35,'kriminaliste',null,220,'Vydírání a vyhrožování přes internet','Oběť hlásí vydírání a vyhrožování přes internet, pachatel je známý z okolí.','Online extortion and threats','Victim reports online extortion and threats, offender known locally.',['person'=>1,'check'=>['wanted_person','clean'],'detained'=>1]],
+['fireworks',2.5,4,15,null,null,90,'Nelegální ohňostroj a petardy','Mimo Silvestra někdo odpaluje petardy a ohňostroj, sousedé si stěžují.','Illegal fireworks and firecrackers','Someone is setting off firecrackers and fireworks outside New Year, neighbours complain.',['night'=>3,'detained'=>1]],
+['bus_stop_vandalism',3,4,15,null,null,80,'Vandalismus na zastávce','Skupina ničí zastávku MHD a odpadkové koše.','Bus stop vandalism','A group is destroying a bus stop and bins.',['night'=>2,'detained'=>1]],
+['catalyst_theft',3,3,25,'kriminaliste',null,170,'Krádež katalyzátoru','Zloději řežou katalyzátory z aut na sídlišti.','Catalytic converter theft','Thieves are cutting catalytic converters from cars in a housing estate.',['night'=>2,'plate'=>1,'check'=>['stolen','clean'],'detained'=>1]],
+['car_breakin',5,3,25,'kriminaliste',null,150,'Vloupání do auta','Vykradené auto s rozbitým oknem na parkovišti.','Car break-in','A car with a smashed window was looted in a car park.',['plate'=>1,'check'=>['clean','clean','fine']]],
+['stalking',2.5,2,35,'kriminaliste',null,230,'Stalking a pronásledování','Oběť hlásí pronásledování bývalým partnerem, pachatel čeká před domem.','Stalking','Victim reports stalking by an ex-partner waiting outside the house.',['person'=>1,'check'=>['wanted_person','clean'],'detained'=>1]],
+['mhd_harassment',3,3,20,null,null,130,'Obtěžování v MHD','Agresivní cestující obtěžuje lidi v tramvaji / autobuse.','Harassment on public transport','An aggressive passenger is harassing people on a tram / bus.',['detained'=>1,'person'=>1,'check'=>['wanted_person','clean']]],
+['illegal_fishing',1.5,4,20,null,null,90,'Nelegální rybolov','Pytláci loví ryby bez povolenky u přehrady.','Illegal fishing','Poachers are fishing without a permit at the reservoir.',['detained'=>1]],
+['animal_cruelty',2,3,30,null,null,170,'Týrání zvířat','Sousedé hlásí týrání psa na zahradě.','Animal cruelty','Neighbours report a dog being abused in a garden.',['person'=>1,'check'=>['clean','fine'],'detained'=>1]],
+['horse_road',1.5,3,25,'dopravka',null,140,'Kůň / hospodářská zvířata na silnici','Na silnici pobíhá kůň / hospodářská zvířata, hrozí nehoda.','Horse / farm animals on the road','A horse / farm animals are running on the road, accident risk.',[]],
+['wasp_nest',1.5,3,25,null,'HZS',120,'Roj včel / sršní hnízdo u školy','U školy je sršní hnízdo / roj včel, děti jsou v ohrožení.','Bee swarm / wasp nest at a school','A wasp nest / bee swarm at a school, children at risk.',['summer'=>3,'day'=>2]],
+['water_pipe',2,3,35,null,'HZS',160,'Prasklé vodovodní potrubí','Prasklé potrubí zaplavuje sklep a silnici.','Burst water pipe','A burst pipe is flooding a basement and the road.',[]],
+['traffic_lights_out',2.5,3,30,'dopravka',null,150,'Výpadek semaforů na křižovatce','Na rušné křižovatce nefungují semafory, dopravka řídí provoz.','Traffic lights out at a junction','Traffic lights are out at a busy junction, traffic police directing traffic.',['day'=>2]],
+['truck_blocking',2.5,2,40,'dopravka','HZS',230,'Kamion blokuje silnici','Převrácený / zaseknutý kamion blokuje silnici.','Truck blocking the road','An overturned / stuck truck blocks the road.',['plate'=>1,'check'=>['clean','fine','driving_ban']]],
+['cyclist_crash',4,2,30,'dopravka','ZZS',200,'Nehoda cyklisty','Sražený / spadlý cyklista, zranění na místě.','Cyclist accident','A cyclist was hit / fell, injuries on scene.',['plate'=>1,'check'=>['clean','fine']]],
+['pedestrian_hit',2,1,40,'dopravka','ZZS',340,'Sražený chodec na přechodu','Auto srazilo chodce na přechodu, vážné zranění.','Pedestrian hit on a crossing','A car hit a pedestrian on a crossing, serious injury.',['plate'=>1,'check'=>['clean','driving_ban','fine'],'media'=>40]],
+['container_fire',3,3,25,null,'HZS',130,'Požár popelnice / kontejneru','Hoří kontejner, oheň se šíří k zaparkovaným autům.','Dumpster fire','A dumpster is on fire, flames spreading to parked cars.',['night'=>2]],
+['forest_fire',1.2,2,50,null,'HZS',320,'Požár lesa / pole','Hoří les / pole, policie uzavírá cesty a evakuuje okolí.','Forest / field fire','Forest / field on fire, police close roads and evacuate the area.',['summer'=>3,'media'=>50]],
+['drowning',1,1,45,null,'HZS',380,'Osoba ve vodě / tonutí','Osoba se topí v řece / přehradě, záchrana v běhu.','Person in water / drowning','A person is drowning in a river / reservoir, rescue under way.',['summer'=>3,'media'=>40]],
+['fall_height',1.5,2,40,null,'ZZS',280,'Pád z výšky / lešení','Dělník spadl z lešení / osoba spadla z výšky.','Fall from height / scaffolding','A worker fell from scaffolding / a person fell from height.',['day'=>2]],
+['work_accident',2,2,40,'kriminaliste','ZZS',260,'Pracovní úraz','Vážný pracovní úraz ve firmě, kriminalisté zjišťují příčinu.','Workplace accident','Serious workplace accident, detectives investigating the cause.',['weekday'=>2,'day'=>2]],
+['drug_intoxication',3,2,25,null,'ZZS',190,'Intoxikace drogami / předávkování','Mladistvý / osoba v bezvědomí po drogách, potřeba ZZS a hlídka.','Drug intoxication / overdose','A young person / person unconscious after drugs, ambulance and patrol needed.',['night'=>2,'weekend'=>2,'person'=>1,'check'=>['clean','wanted_person']]],
+['hospital_aggression',2,2,30,null,'ZZS',210,'Agresivní pacient v nemocnici','Agresivní pacient napadá personál nemocnice.','Aggressive patient in hospital','An aggressive patient is attacking hospital staff.',['detained'=>1,'person'=>1,'check'=>['wanted_person','clean']]],
+['illegal_campfire',2,3,25,null,'HZS',130,'Nelegální oheň v lese','V lese někdo rozdělal oheň a táboří mimo vyhrazené místo.','Illegal campfire in the forest','Someone lit a fire and is camping in the forest outside allowed areas.',['summer'=>2,'detained'=>1]],
+['syringe_playground',2,4,15,null,null,90,'Odhozená stříkačka na hřišti','Na dětském hřišti leží použitá injekční stříkačka.','Discarded syringe at a playground','A used syringe lies at a children playground.',['day'=>2]],
+['lost_child_mall',2.5,2,30,null,null,220,'Ztracené dítě v obchodním centru','V obchodním centru se ztratilo dítě, ostraha a hlídky prohledávají okolí.','Lost child in a shopping centre','A child is lost in a shopping centre, security and patrols searching.',['day'=>2,'weekend'=>2,'person'=>1,'check'=>['clean']]],
+['senior_fall_home',3,2,30,null,'HZS',210,'Senior spadl doma','Senior spadl doma a volá o pomoc, dveře jsou zamčené.','Senior fell at home','A senior fell at home calling for help, door is locked.',['person'=>1,'check'=>['clean']]],
+['fuel_theft',2.5,3,30,'kriminaliste',null,180,'Krádež paliva z nádrže kamionu','Zloději čerpají palivo z nádrže kamionu na odpočívadle.','Fuel theft from a truck tank','Thieves are siphoning fuel from a truck tank at a rest area.',['night'=>3,'plate'=>1,'check'=>['stolen','clean'],'detained'=>1]],
+['atm_breakin',1.2,2,45,'kriminaliste',null,340,'Vloupání do bankomatu','Pachatelé se dobývají do bankomatu, alarm spuštěn.','ATM break-in','Offenders are breaking into an ATM, alarm triggered.',['night'=>3,'detained'=>1,'media'=>40]],
+['railway_signal',1.2,2,40,'kriminaliste',null,280,'Poškození železniční signalizace','Poškozená signalizace na trati, vlaky stojí, pachatelé utekli.','Railway signalling damage','Damaged signalling on the line, trains stopped, offenders fled.',['detained'=>1]],
+['person_on_tracks',1.5,1,40,'dopravka','HZS',340,'Osoba na kolejích','Osoba se pohybuje na kolejích, provoz vlaků zastaven.','Person on the tracks','A person is on the tracks, train traffic stopped.',['person'=>1,'check'=>['clean','wanted_person'],'media'=>30]],
+['blocking_car',4,4,15,'dopravka',null,80,'Auto blokuje vjezd','Opuštěné auto blokuje vjezd / chodník, majitel není k zastižení.','Car blocking a driveway','An abandoned car blocks a driveway / pavement, owner unreachable.',['plate'=>1,'check'=>['clean','clean','fine','stolen']]],
+['marketplace_scam',2.5,3,25,'kriminaliste',null,160,'Podvod při prodeji přes bazar','Podvodný prodej přes internetový bazar, oběť čeká na hlídku.','Online marketplace scam','Fraudulent sale via an online marketplace, victim waiting for a patrol.',['day'=>2,'person'=>1,'check'=>['wanted_person','clean']]],
+['mass',1,2,60,'poradkova',null,260,'Hromadná akce','Fotbal / koncert / demonstrace, dav se přesouvá a hrozí potyčky. Pošli pořádkovou jednotku předem.','Mass event','Football / concert / demonstration, crowd moving and clashes possible. Send the public-order unit in advance.',['media'=>70]],
+];}
+function incidentTypes(string $season,string $weather,int $hour,int $dow=5): array {
+    $night=$hour>=22||$hour<6; $evening=$hour>=17&&$hour<22; $day=$hour>=6&&$hour<17;
+    $weekend=$dow>=6; $out=[];
+    foreach (incidentCatalog() as $row) {
+        [$type,$w,$prio,$dur,$spec,$support,$points]=$row; $o=$row[11]??[];
+        if (!empty($o['summer_only']) && !($season==='summer' && $day)) continue;
+        if ($night && isset($o['night'])) $w*=$o['night'];
+        if (!$night && isset($o['night']) && $o['night']>=3) $w*=0.35;
+        if ($day && isset($o['day'])) $w*=$o['day'];
+        if ($evening && isset($o['evening'])) $w*=$o['evening'];
+        if ($weekend && isset($o['weekend'])) $w*=$o['weekend'];
+        if (!$weekend && isset($o['weekday'])) $w*=$o['weekday'];
+        if ($season==='summer' && isset($o['summer'])) $w*=$o['summer'];
+        if ($season==='winter' && isset($o['winter'])) $w*=$o['winter'];
+        if ($weather==='storm' && isset($o['storm'])) $w*=$o['storm'];
+        if ($type==='traffic') {
+            if ($season==='winter') $w=26;
+            if ($weather==='ice') $w+=36; elseif ($weather==='snow') $w+=30;
+            elseif ($weather==='storm') $w+=18; elseif ($weather==='rain') $w+=14;
+            elseif ($weather==='fog') $w+=10; elseif ($weather==='clear') $w=max(6,$w-4);
+        }
+        if ($type==='fire_support' && $weather==='storm') $w=8;
+        if ($w>0) $out[]=[$type,$w,$prio,$dur,$spec,$support,$points,$row];
+    }
+    return $out;
 }
-function pickWeighted(array $t): array { $sum=array_sum(array_column($t,1)); $r=mt_rand(1,(int)$sum);
+function pickWeighted(array $t): array { $sum=array_sum(array_column($t,1));
+    $r=mt_rand(0,mt_getrandmax()-1)/mt_getrandmax()*$sum;
     foreach($t as $row){ $r-=$row[1]; if($r<=0) return $row; } return $t[0]; }
 function randPlate(): string { return mt_rand(1,9).chr(65+mt_rand(0,25)).chr(65+mt_rand(0,25)).' '.mt_rand(1000,9999); }
-function spawnIncident(PDO $pdo, array $shift, bool $force=false): ?int {
-    $gm=(float)$shift['game_min']; $hour=((int)floor($gm/60))%24;
-    $cities=[['Ostrava',49.8209,18.2625,34],['Opava',49.9387,17.9026,10],['Karviná',49.8546,18.5419,11],
-      ['Havířov',49.7798,18.4369,11],['Frýdek-Místek',49.6839,18.3500,11],['Nový Jičín',49.5943,18.0104,8],
-      ['Bruntál',49.9881,17.4647,6],['Krnov',50.0896,17.7034,5],['Třinec',49.6776,18.6708,7],['Frenštát pod Radhoštěm',49.5485,18.2110,5],
-      ['Kopřivnice',49.5990,18.1450,6],['Bohumín',49.9040,18.3575,6],['Orlová',49.8490,18.4310,6],['Český Těšín',49.7461,18.6261,5]];
-    // Okresy lidských hráčů mají vyšší váhu, aby i hráč v menším okrese
-    // (Nový Jičín) měl pravidelně práci a nekoukal, jak NPC řeší zbytek
-    // kraje. V multiplayeru, kde jsou všechny okresy lidské, se to ruší.
+function randPerson(): string {
+    $first=['Jan','Petr','Karel','Martin','Tomáš','Lucie','Pavel','Michal','David','Anna','Eva','Jana','Ondřej','Filip','Václav','Marek'];
+    $last=['Novák','Svoboda','Dvořák','Procházka','Kučera','Malá','Horák','Pokorný','Král','Beneš','Fiala','Sedláček','Urban','Konečný','Slavík','Polák'];
+    return $first[mt_rand(0,count($first)-1)].' '.$last[mt_rand(0,count($last)-1)];
+}
+function spawnCities(): array { return [
+  ['Ostrava',49.8209,18.2625,34],['Opava',49.9387,17.9026,10],['Karviná',49.8546,18.5419,11],
+  ['Havířov',49.7798,18.4369,11],['Frýdek-Místek',49.6839,18.3500,11],['Nový Jičín',49.5943,18.0104,8],
+  ['Bruntál',49.9881,17.4647,6],['Krnov',50.0896,17.7034,5],['Třinec',49.6776,18.6708,7],
+  ['Frenštát pod Radhoštěm',49.5485,18.2110,5],['Kopřivnice',49.5990,18.1450,6],
+  ['Bohumín',49.9040,18.3575,6],['Orlová',49.8490,18.4310,6],['Český Těšín',49.7461,18.6261,5],
+  ['Frýdlant nad Ostravicí',49.5918,18.3589,4],['Jablunkov',49.5763,18.7638,3],
+  ['Hlučín',49.8953,18.1920,4],['Studénka',49.7217,18.0731,3],['Bílovec',49.7556,18.0156,3],
+  ['Rýmařov',49.9311,17.2714,3],['Vrbno pod Pradědem',50.1192,17.3833,2],
+  ['Příbor',49.6400,18.1447,3],['Brušperk',49.7028,18.2236,2],['Kravaře',49.9300,18.0083,3]];
+}
+function spawnIncident(PDO $pdo, array $shift, bool $force=false, ?string $forceType=null): ?int {
+    $gm=(float)$shift['game_min']; $hour=((int)floor($gm/60))%24; $dow=shiftDow($shift,$gm);
+    $cities=spawnCities();
     $hq=$pdo->prepare('SELECT district FROM pcr_shift_players WHERE shift_id=? AND is_npc=0');
     $hq->execute([$shift['id']]); $humanDistricts=$hq->fetchAll(PDO::FETCH_COLUMN);
     foreach($cities as &$c) if (in_array(districtForCity($c[0]),$humanDistricts,true)) $c[3]*=1.8;
     unset($c);
-    $sum=array_sum(array_column($cities,3)); $r=mt_rand(1,(int)round($sum*10))/10; $city=$cities[0];
-    foreach($cities as $c){$r-=$c[3]; if($r<=0){$city=$c;break;}}
+    $fake = !$forceType && mt_rand(1,100)===1;
+    $types=incidentTypes($shift['season'],$shift['weather'],$hour,$dow);
+    $seasonal = !$forceType && mt_rand(1,100)===1;
+    if ($forceType) {
+        $found=array_values(array_filter($types,fn($r)=>$r[0]===$forceType));
+        if (!$found) { // vynucený typ mimo podmínky (test): vezmi z katalogu
+            foreach (incidentCatalog() as $row) if ($row[0]===$forceType)
+                $found=[[$row[0],1,$row[2],$row[3],$row[4],$row[5],$row[6],$row]];
+        }
+        if (!$found) return null;
+        $row=$found[0];
+    } elseif ($seasonal) {
+        $st=['winter'=>$hour>=22||$hour<2?['Silvestrovské oslavy','Oslavy, pyrotechnika a davy lidí v ulicích. Pošli pořádkovou jednotku předem.','New Year celebrations','Celebrations, fireworks and crowds in the streets. Send the public-order unit in advance.']
+                :['Vánoční trhy','Vánoční trhy plné lidí, hrozí krádeže a potyčky. Pošli pořádkovou jednotku předem.','Christmas markets','Christmas markets full of people, thefts and clashes possible. Send the public-order unit in advance.'],
+            'summer'=>['Letní festival','Letní festival, davy lidí a doprava v okolí. Pošli pořádkovou jednotku předem.','Summer festival','Summer festival, crowds and traffic nearby. Send the public-order unit in advance.'],
+            'spring'=>['Velikonoční jarmark','Velikonoční jarmark, zvýšený pohyb lidí a vozidel. Pošli pořádkovou jednotku předem.','Easter fair','Easter fair, increased movement of people and vehicles. Send the public-order unit in advance.'],
+            'autumn'=>['Dušičky – zvýšený provoz u hřbitova','Dušičky, kolony u hřbitova a nervózní řidiči. Pošli pořádkovou jednotku předem.','All Souls – traffic at the cemetery','All Souls, queues at the cemetery and nervous drivers. Send the public-order unit in advance.']];
+        $t=$st[$shift['season']]??$st['autumn'];
+        $meta=['seasonal',1,2,60,'poradkova',null,300,$t[0],$t[1],$t[2],$t[3],['media'=>70]];
+        $row=['seasonal',1,2,60,'poradkova',null,300,$meta];
+    } elseif (mt_rand(1,200)===1) {
+        $row=array_values(array_filter($types,fn($r)=>$r[0]==='mass'))[0];
+    } else {
+        $row=pickWeighted(array_values(array_filter($types,fn($r)=>$r[0]!=='mass')));
+    }
+    [$type,$w,$prio,$dur,$spec,$support,$points,$meta]=$row;
+    $title=$meta[7]; $desc=$meta[8]; $titleEn=$meta[9]; $descEn=$meta[10]; $o=$meta[11]??[];
+    // Město: některé případy jen ve vybraných městech (tramvaj, hory…).
+    $pool=$cities;
+    if (!empty($o['cities'])) {
+        $pool=array_values(array_filter($cities,fn($c)=>in_array($c[0],$o['cities'],true)));
+        if (!$pool) $pool=$cities;
+    }
+    $sum=array_sum(array_column($pool,3)); $r=mt_rand(1,(int)round($sum*10))/10; $city=$pool[0];
+    foreach($pool as $c){$r-=$c[3]; if($r<=0){$city=$c;break;}}
     $lat=$city[1]+mt_rand(-300,300)/10000; $lng=$city[2]+mt_rand(-450,450)/10000;
     $district=districtForCity($city[0]);
-    $fake = mt_rand(1,100)===1;
-    // Hromadné akce (fotbal, koncert, demonstrace) jsou vzácné: ~1:200.
-    // Sezónní události (Vánoce, Silvestr, letní festivaly…) ~1:100.
-    $types=incidentTypes($shift['season'],$shift['weather'],$hour);
-    $seasonal = mt_rand(1,100)===1;
-    $row = $seasonal ? ['seasonal',1,2,60,'poradkova',null,300]
-        : (mt_rand(1,200)===1
-        ? array_values(array_filter($types,fn($r)=>$r[0]==='mass'))[0]
-        : pickWeighted(array_values(array_filter($types,fn($r)=>$r[0]!=='mass'))));
-    [$type,$w,$prio,$dur,$spec,$support,$points]=$row;
-    $titles=['traffic'=>'Dopravní nehoda','hitrun'=>'Nehoda s ujetím','burglary'=>'Vloupání','noise'=>'Rušení nočního klidu',
-      'fight'=>'Rvačka','wanted'=>'Hledaná osoba','violence'=>'Násilí / napadení','car_theft'=>'Krádež vozidla','drunk'=>'Opilá osoba',
-      'mass'=>'Hromadná akce','armed'=>'Ozbrojený pachatel','missing'=>'Pátrání po osobě','fire_support'=>'Požár / technická událost'];
-    $descs=['traffic'=>'Volající hlásí dopravní nehodu, provoz je omezený.','hitrun'=>'Svědek viděl vozidlo, které po nehodě ujelo.',
-      'burglary'=>'Majitel našel vypáčené dveře, pachatel mohl být ještě uvnitř.','noise'=>'Sousedé si stěžují na hlasitou hudbu a křik.',
-      'fight'=>'Skupina osob se pere před podnikem.','wanted'=>'Občan poznal hledanou osobu.','violence'=>'Nahlášeno napadení, zraněná osoba na místě.',
-      'car_theft'=>'Majitel nenašel své vozidlo na parkovišti.','drunk'=>'Osoba leží na chodníku a nereaguje na oslovení.',
-      'mass'=>'Fotbal / koncert / demonstrace, dav se přesouvá a hrozí potyčky. Pošli pořádkovou jednotku předem.','armed'=>'Hlášen muž se zbraní, lidé utíkají z místa.',
-      'missing'=>'Rodina pohřešuje blízkou osobu, naposledy viděna v okolí.','fire_support'=>'Hlášen kouř a plameny, policie má zajistit okolí.'];
-    if ($type==='seasonal') {
-        $seasonTitles=['winter'=>$hour>=22||$hour<2?'Silvestrovské oslavy':'Vánoční trhy',
-            'summer'=>'Letní festival','spring'=>'Velikonoční jarmark','autumn'=>'Dušičky – zvýšený provoz u hřbitova'];
-        $seasonDescs=['winter'=>$hour>=22||$hour<2
-                ?'Oslavy, pyrotechnika a davy lidí v ulicích. Pošli pořádkovou jednotku předem.'
-                :'Vánoční trhy plné lidí, hrozí krádeže a potyčky. Pošli pořádkovou jednotku předem.',
-            'summer'=>'Letní festival, davy lidí a doprava v okolí. Pošli pořádkovou jednotku předem.',
-            'spring'=>'Velikonoční jarmark, zvýšený pohyb lidí a vozidel. Pošli pořádkovou jednotku předem.',
-            'autumn'=>'Dušičky, kolony u hřbitova a nervózní řidiči. Pošli pořádkovou jednotku předem.'];
-        $titles['seasonal']=$seasonTitles[$shift['season']]??'Sezónní akce';
-        $descs['seasonal']=$seasonDescs[$shift['season']]??'Sezónní akce s davem lidí.';
-    }
-    if ($fake) { $type='fake'; $titles['fake']='Podezřelý hovor'; $descs['fake']='Volající mluví zmateně, směje se a nedokáže říct přesné místo. Možný prank call.'; $prio=4; $spec=null; $support=null; $points=50; }
-    $plate=null;$person=null;$check=null;$witness=null;$color=null;$model=null;
-    if (in_array($type,['hitrun','car_theft','traffic','wanted'],true)) {
-        $plate=randPlate();
-        $check=['stolen','wanted_person','driving_ban','clean','clean'][mt_rand(0,4)];
-        if ($type==='car_theft') $check='stolen';
-    }
-    if (in_array($type,['wanted','violence','missing','fight'],true)) {
-        $person=['Jan Novák','Petr Svoboda','Karel Dvořák','Martin Procházka','Tomáš Kučera','Lucie Malá'][mt_rand(0,5)];
-        $check=$check ?: ['wanted_person','clean','clean'][mt_rand(0,2)];
-    }
+    if ($fake) { $type='fake'; $title='Podezřelý hovor'; $desc='Volající mluví zmateně, směje se a nedokáže říct přesné místo. Možný prank call.';
+        $titleEn='Suspicious call'; $descEn='Caller speaks confusedly, laughs and cannot give an exact place. Possible prank call.';
+        $prio=4; $spec=null; $support=null; $points=50; $o=[]; }
+    $plate=null;$person=null;$check=null;$witness=null;$color=null;$model=null;$outcome=null;$detail=null;
+    if (!empty($o['plate'])) $plate=randPlate();
+    if (!empty($o['person'])) $person=randPerson();
+    if (!empty($o['check'])) { $opts=$o['check']; $check=$opts[mt_rand(0,count($opts)-1)]; }
     if ($type==='hitrun') {
         $color=['modré','červené','černé','stříbrné','bílé'][mt_rand(0,4)];
         $model=['Škoda Octavia','VW Golf','Hyundai i30','Kia Ceed','Toyota Corolla'][mt_rand(0,4)];
         $witness="Svědek: {$color} {$model}, SPZ {$plate}, ujelo směrem z místa. Na obrázku je vozidlo svědka.";
     }
-    // vlastník = hráč okresu, jinak hostitel
+    if ($type==='drugs') {
+        $variant=['varna','pestirna','dealer'][mt_rand(0,2)];
+        $outcome=['fail','normal','normal','big'][mt_rand(0,3)];
+        $desc='Kriminalisté mají tip: '.['varna'=>'varna pervitinu v domě','pestirna'=>'pěstírna marihuany ve skladu','dealer'=>'dealer prodává u nádraží a v parku'][$variant]
+            .'. Žádají zásahovku a pořádkovou na zajištění okolí, sami povedou zásah.';
+        $descEn='Detectives have a tip: '.['varna'=>'meth lab in a house','pestirna'=>'marijuana grow house in a warehouse','dealer'=>'dealer selling near the station and in the park'][$variant]
+            .'. They request SWAT and public-order units to secure the area.';
+        $detail=json_encode(['kind'=>'drugs','variant'=>$variant],JSON_UNESCAPED_UNICODE);
+    }
+    if (!empty($o['ecall'])) {
+        $color=['modré','červené','černé','stříbrné','bílé'][mt_rand(0,4)];
+        $model=['Škoda Octavia','Škoda Fabia','VW Golf','Hyundai i30','Kia Ceed','Toyota Corolla','Dacia Duster'][mt_rand(0,6)];
+        $severity=['lehký','střední','těžký'][mt_rand(0,2)];
+        $airbags=$severity==='lehký'?mt_rand(0,1):1;
+        $occupants=mt_rand(1,4);
+        $detail=json_encode(['kind'=>'ecall','airbags'=>$airbags,'occupants'=>$occupants,
+            'heading'=>mt_rand(0,359),'car_type'=>$model,'car_color'=>$color,'severity'=>$severity,
+            'lat'=>round($lat,6),'lng'=>round($lng,6),
+            'recommended'=>$severity==='těžký'?['ZZS','HZS','dopravka']:($severity==='střední'?['ZZS','dopravka']:['dopravka'])],
+            JSON_UNESCAPED_UNICODE);
+        if ($severity==='těžký') { $prio=1; $support='HZS'; $points=340; }
+        elseif ($severity==='lehký') { $prio=3; $support=null; $points=150; }
+        $desc='Automatické tísňové volání z vozidla ('.$color.' '.$model.', SPZ '.$plate.'). Náraz: '.$severity
+            .', airbagy '.($airbags?'vystřeleny':'nevystřeleny').', osob ve vozidle: '.$occupants.'. Přesná poloha a směr jízdy v detailu.';
+        $descEn='Automatic emergency call from a vehicle ('.$model.', plate '.$plate.'). Impact: '.$severity
+            .', airbags '.($airbags?'deployed':'not deployed').', occupants: '.$occupants.'. Exact location and heading in the detail.';
+    }
+    if (!empty($o['panic'])) {
+        $detail=json_encode(['kind'=>'panic','lat'=>round($lat,6),'lng'=>round($lng,6),
+            'accuracy_m'=>mt_rand(5,30),'battery_pct'=>mt_rand(8,95)],JSON_UNESCAPED_UNICODE);
+        $desc='Tísňové tlačítko v mobilu stisknuto, přesná poloha volajícího je na mapě. Hovor je krátký, v pozadí je slyšet křik.';
+        $descEn='Mobile panic button pressed, caller exact location is on the map. Short call, shouting in the background.';
+    }
     $s=$pdo->prepare('SELECT user_id FROM pcr_shift_players WHERE shift_id=? AND district=? ORDER BY is_npc ASC,last_seen DESC LIMIT 1');
     $s->execute([$shift['id'],$district]); $owner=$s->fetchColumn();
     if (!$owner) { $s=$pdo->prepare('SELECT user_id FROM pcr_shift_players WHERE shift_id=? ORDER BY is_host DESC LIMIT 1'); $s->execute([$shift['id']]); $owner=$s->fetchColumn(); }
-    // Média jen u opravdu velkých událostí, ne u běžných.
-    $media = (($type==='mass'||$type==='seasonal') && mt_rand(1,100)<=70)
-        || ($type==='armed' && mt_rand(1,100)<=50) ? 'pending' : 'none';
-    $ins=$pdo->prepare('INSERT INTO pcr_incidents(shift_id,owner_id,district,type,title,description,city,lat,lng,priority,is_fake,plate,person,check_result,witness,car_color,car_model,need_specialist,need_support,media_state,created_min,resolve_after,points) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-    $ins->execute([$shift['id'],$owner?:null,$district,$type,$titles[$type],$descs[$type],$city[0],$lat,$lng,$prio,$fake?1:0,$plate,$person,$check,$witness,$color,$model,$spec,$support,$media,$gm,$dur,$points]);
+    $mediaChance=(int)($o['media']??0);
+    if ($type==='armed') $mediaChance=50;
+    $media = $mediaChance>0 && mt_rand(1,100)<=$mediaChance ? 'pending' : 'none';
+    $ins=$pdo->prepare('INSERT INTO pcr_incidents(shift_id,owner_id,district,type,title,description,title_en,description_en,city,lat,lng,priority,is_fake,plate,person,check_result,witness,car_color,car_model,need_specialist,need_support,media_state,created_min,resolve_after,points,outcome,detail_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    $ins->execute([$shift['id'],$owner?:null,$district,$type,$title,$desc,$titleEn,$descEn,$city[0],$lat,$lng,$prio,$fake?1:0,$plate,$person,$check,$witness,$color,$model,$spec,$support,$media,$gm,$dur,$points,$outcome,$detail]);
     $id=(int)$pdo->lastInsertId();
-    radio($pdo,(int)$shift['id'],'158 / volající',$titles[$type].' – '.$city[0].'. '.$descs[$type],$gm,'call');
+    radio($pdo,(int)$shift['id'],'158 / volající',$title.' – '.$city[0].'. '.$desc,$gm,'call');
     return $id;
 }
 
@@ -576,7 +796,8 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
                 radio($pdo,(int)$shift['id'],$u['callsign'],'Na místě posledního zahlédnutí u události #'.$u['incident_id'].' nikdo není. Prohledáváme okolí, čekáme na pokyny.',$gm);
                 continue;
             }
-            $pdo->prepare("UPDATE pcr_units SET lat=?,lng=?,status='onscene' WHERE id=?")->execute([$lat,$lng,$u['id']]);
+            $arrStatus=($inc && $inc['type']==='alcohol_check') ? 'checkpoint' : 'onscene';
+            $pdo->prepare("UPDATE pcr_units SET lat=?,lng=?,status=? WHERE id=?")->execute([$lat,$lng,$arrStatus,$u['id']]);
             radio($pdo,(int)$shift['id'],$u['callsign'],
                 ($inc && $inc['search_active'] ? 'Máme hledanou osobu/vozidlo u události #' : 'Na místě události #').$u['incident_id'].'.',$gm);
             if ($inc && $inc['search_active'])
@@ -605,7 +826,7 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
                     $pdo->prepare('UPDATE pcr_incidents SET backup_requested=0 WHERE id=?')->execute([$u['incident_id']]);
                 } elseif (!$inc['backup_requested'] && $assignedCount<=1
                     && !in_array($u['type'],['zzs','hzs'],true)
-                    && $inc['type']!=='road_check') {
+                    && !in_array($inc['type'],['road_check','alcohol_check'],true)) {
                     $chance=in_array($inc['type'],['mass','seasonal','armed'],true)?70
                         : ((int)$inc['priority']===1?60:((int)$inc['priority']===2?30:0));
                     if ($chance>0 && mt_rand(1,100)<=$chance) {
@@ -730,6 +951,61 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
             }
         }
     }
+    // Alkoholové kontroly: pátek a sobota večer a v noci si volná
+    // dopravka sama vybere místo u výjezdu z města / u hospody, ohlásí
+    // dopravně bezpečnostní akci a chodí lustrace řidičů do bočního okna.
+    // Dopravku jde kdykoliv odvolat na nehodu (dispatch/backup to umí).
+    $dowNow=shiftDow($shift,$gm); $hourNow=((int)floor($gm/60))%24;
+    $alcoholWindow=(($dowNow===5||$dowNow===6) && $hourNow>=20) || (($dowNow===6||$dowNow===7) && $hourNow<3);
+    if ($alcoholWindow) {
+        $aq=$pdo->prepare("SELECT * FROM pcr_units WHERE shift_id=? AND type='dopravka' AND status='idle'");
+        $aq->execute([$shift['id']]);
+        foreach($aq->fetchAll() as $du){
+            // Průměrně jedna akce za ~90 herních minut na volnou dopravku.
+            if (mt_rand(0,mt_getrandmax()-1)/mt_getrandmax() >= 1-exp(-max(0.0,$gameElapsed)/90.0)) continue;
+            $ang=deg2rad(mt_rand(0,359)); $km=mt_rand(10,35)/10;
+            $clat=(float)$du['home_lat']+$km*cos($ang)/111.0;
+            $clng=(float)$du['home_lng']+$km*sin($ang)/(111.0*cos(deg2rad((float)$du['home_lat'])));
+            $oq=$pdo->prepare('SELECT user_id FROM pcr_shift_players WHERE shift_id=? AND district=? ORDER BY is_npc ASC,last_seen DESC LIMIT 1');
+            $oq->execute([$shift['id'],$du['district']]); $owner=$oq->fetchColumn()?:null;
+            $pdo->prepare('INSERT INTO pcr_incidents(shift_id,owner_id,district,type,title,description,title_en,description_en,city,lat,lng,priority,status,created_min,resolve_after,points,next_event_min)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,4,"dispatched",?,180,160,?)')
+                ->execute([$shift['id'],$owner,$du['district'],'alcohol_check','Alkoholová kontrola',
+                    'Dopravně bezpečnostní akce zaměřená na alkohol. Dopravka zastavuje řidiče, lustrace chodí do bočního okna. Jednotku lze kdykoliv odvolat na jinou událost.',
+                    'Alcohol checkpoint',
+                    'Road safety operation focused on alcohol. Traffic police stop drivers, checks appear in the side window. The unit can be recalled to another incident anytime.',
+                    $du['district'],$clat,$clng,$gm,$gm+6]);
+            $aid=(int)$pdo->lastInsertId();
+            moveUnit($pdo,$du,$clat,$clng,$gm,'enroute',$aid,$weather,false);
+            radio($pdo,(int)$shift['id'],$du['callsign'],
+                'Zahajujeme dopravně bezpečnostní akci zaměřenou na alkohol (#'.$aid.', okres '.$du['district'].'). Jedeme na stanoviště u výjezdu z města.',$gm,'call');
+        }
+    }
+    // Řidiči na alkoholové kontrole: další lustrace po pár minutách.
+    $cq=$pdo->prepare("SELECT * FROM pcr_incidents WHERE shift_id=? AND type='alcohol_check' AND status IN ('dispatched','onscene')");
+    $cq->execute([$shift['id']]);
+    foreach($cq->fetchAll() as $ci){
+        $uq2=$pdo->prepare("SELECT * FROM pcr_units WHERE incident_id=? AND status='checkpoint' LIMIT 1");
+        $uq2->execute([$ci['id']]); $cu=$uq2->fetch();
+        if (!$cu) continue;
+        if (!$alcoholWindow && $gm-(float)$ci['created_min']>30) {
+            $pdo->prepare('UPDATE pcr_incidents SET status="closed",check_requested=0 WHERE id=?')->execute([$ci['id']]);
+            moveUnit($pdo,$cu,(float)$cu['home_lat'],(float)$cu['home_lng'],$gm,'returning',null,$weather,false);
+            radio($pdo,(int)$shift['id'],$cu['callsign'],'Alkoholovou kontrolu #'.$ci['id'].' ukončujeme, vracíme se na základnu.',$gm);
+            continue;
+        }
+        if (!$ci['check_requested'] && !$ci['checked'] && $gm>=(float)($ci['next_event_min']??0)) {
+            $plate=randPlate(); $person=randPerson();
+            $check=['clean','clean','clean','clean','clean','clean','fine','fine','drunk_driver','drunk_driver','driving_ban','wanted_person'][mt_rand(0,11)];
+            $pdo->prepare('UPDATE pcr_incidents SET plate=?,person=?,check_result=?,check_requested=1,check_requested_by=?,status="onscene",onscene_min=COALESCE(onscene_min,?) WHERE id=?')
+                ->execute([$plate,$person,$check,$cu['callsign'],$gm,$ci['id']]);
+            radio($pdo,(int)$shift['id'],$cu['callsign'],
+                'Alkoholová kontrola #'.$ci['id'].': zastavili jsme vozidlo '.$plate.', žádám lustraci řidiče.',$gm,'call');
+        }
+    }
+    // Expirace starých žádostí o povolení jednotky (30 herních minut).
+    $pdo->prepare("UPDATE pcr_support_requests SET status='expired' WHERE shift_id=? AND status='pending' AND created_min<?")
+        ->execute([$shift['id'],$gm-30]);
     // Náhodné silniční kontroly: volná dopravka občas sama zastaví auto.
     // Vyjde z toho lustrace – nic, pokuta, nebo hledané vozidlo/osoba.
     $dq=$pdo->prepare("SELECT * FROM pcr_units WHERE shift_id=? AND type='dopravka' AND status='idle'");
@@ -805,11 +1081,17 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
             if ($inc['check_requested'] && !$inc['checked']
                 && $inc['onscene_min']!==null && $gm-(float)$inc['onscene_min']>2) {
                 $result=$inc['check_result']?:'clean';
-                $labels=['stolen'=>'VOZIDLO V PÁTRÁNÍ – kradené','wanted_person'=>'OSOBA V PÁTRÁNÍ','driving_ban'=>'ZÁKAZ ŘÍZENÍ','fine'=>'POKUTA – dopravní přestupek','clean'=>'Bez záznamu – čisté'];
+                $labels=['stolen'=>'VOZIDLO V PÁTRÁNÍ – kradené','wanted_person'=>'OSOBA V PÁTRÁNÍ','driving_ban'=>'ZÁKAZ ŘÍZENÍ','fine'=>'POKUTA – dopravní přestupek','drunk_driver'=>'OPILÝ ŘIDIČ – zadržen','clean'=>'Bez záznamu – čisté'];
+                if ($inc['type']==='alcohol_check') {
+                    handleAlcoholCheckResult($pdo,$shift,$inc,$result,$gm);
+                    continue;
+                }
                 $pdo->prepare('UPDATE pcr_incidents SET checked=1,check_requested=0 WHERE id=?')->execute([$inc['id']]);
                 radio($pdo,(int)$shift['id'],'Lustrace',($inc['plate']?:$inc['person']).': '.$labels[$result].'.',$gm);
+                if ($inc['type']==='lost_wallet')
+                    radio($pdo,(int)$shift['id'],$inc['npc_nick'],'Majitel peněženky z události #'.$inc['id'].' lustrován, doklady předáme majiteli.',$gm);
                 if ($result!=='clean' && !$inc['search_active']
-                    && in_array($inc['type'],['hitrun','wanted','car_theft','road_check'],true)) {
+                    && in_array($inc['type'],['hitrun','wanted','car_theft','car_theft_parking','road_check','drunk_driver','robbery','escape_facility','missing_child','alzheimer_senior','lost_tourist','missing'],true)) {
                     $ang=deg2rad(mt_rand(0,359)); $km=mt_rand(8,30)/10;
                     $tlat=(float)$inc['lat']+$km*cos($ang)/111.0;
                     $tlng=(float)$inc['lng']+$km*sin($ang)/(111.0*cos(deg2rad((float)$inc['lat'])));
@@ -837,12 +1119,12 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
                 continue;
             }
             if (!$assigned && $inc['status']!=='incoming' && $age>2) {
-                $unit=$freeUnit($inc['district'],['oop','dopravka'],$tlat,$tlng)
-                    ?: $freeUnit(null,['oop','dopravka'],$tlat,$tlng);
+                // Jedna nejbližší vhodná jednotka; z hráčova okresu jen
+                // po jeho potvrzení v bočním okně, nikdy všechny z kraje.
+                $cands=unitCandidates($pdo,(int)$shift['id'],$inc,['oop','dopravka'],$gm,'posily');
+                $unit=$cands[0]??null;
                 if ($unit) {
-                    moveUnit($pdo,$unit,$tlat,$tlng,$gm,'enroute',(int)$inc['id'],$weather,false);
-                    $pdo->prepare('UPDATE pcr_incidents SET status="dispatched" WHERE id=? AND status="accepted"')->execute([$inc['id']]);
-                    radio($pdo,(int)$shift['id'],$inc['npc_nick'],'Vysílám '.$unit['callsign'].' na událost #'.$inc['id'].' ('.$inc['city'].').',$gm);
+                    dispatchWithConsent($pdo,$shift,$inc,$unit,'posily',$inc['npc_nick'],null,$gm);
                 } elseif (!$inc['npc_warned']) {
                     $pdo->prepare('UPDATE pcr_incidents SET npc_warned=1 WHERE id=?')->execute([$inc['id']]);
                     radio($pdo,(int)$shift['id'],$inc['npc_nick'],'K události #'.$inc['id'].' teď nemám volnou hlídku, čekám na uvolnění.',$gm);
@@ -851,22 +1133,31 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
             }
             // Žádost hlídky o posily v NPC okrese vyřídí NPC dispečer sám.
             if ($inc['backup_requested'] && $gm-(float)$inc['backup_requested_min']>2) {
-                $unit=$freeUnit($inc['district'],['oop','dopravka'],(float)$inc['lat'],(float)$inc['lng'])
-                    ?: $freeUnit(null,['oop','dopravka'],(float)$inc['lat'],(float)$inc['lng']);
+                $cands=unitCandidates($pdo,(int)$shift['id'],$inc,['oop','dopravka'],$gm,'posily');
+                $unit=$cands[0]??null;
                 if ($unit) {
-                    moveUnit($pdo,$unit,(float)$inc['lat'],(float)$inc['lng'],$gm,'enroute',(int)$inc['id'],$weather,false);
-                    $pdo->prepare('UPDATE pcr_incidents SET backup_requested=0 WHERE id=?')->execute([$inc['id']]);
-                    radio($pdo,(int)$shift['id'],$inc['npc_nick'],'Posily k události #'.$inc['id'].': vysílám '.$unit['callsign'].'.',$gm);
+                    $r=dispatchWithConsent($pdo,$shift,$inc,$unit,'posily',$inc['npc_nick'],null,$gm);
+                    if ($r==='sent')
+                        $pdo->prepare('UPDATE pcr_incidents SET backup_requested=0 WHERE id=?')->execute([$inc['id']]);
                 }
             }
             // Specialista na místo, když ho událost potřebuje a je volný.
+            // Jedna jednotka, z hráčova okresu jen po potvrzení.
             if ($inc['status']==='onscene' && $inc['need_specialist']) {
                 $has=false; foreach($assigned as $u) if ($u['type']===$inc['need_specialist']) $has=true;
                 if (!$has) {
-                    $unit=$freeUnit(null,[$inc['need_specialist']],(float)$inc['lat'],(float)$inc['lng']);
-                    if ($unit) {
-                        moveUnit($pdo,$unit,(float)$inc['lat'],(float)$inc['lng'],$gm,'enroute',(int)$inc['id'],$weather,false);
-                        radio($pdo,(int)$shift['id'],$inc['npc_nick'],'Posílám '.$unit['callsign'].' na událost #'.$inc['id'].'.',$gm);
+                    $cands=unitCandidates($pdo,(int)$shift['id'],$inc,[$inc['need_specialist']],$gm,$inc['need_specialist']);
+                    if ($cands) dispatchWithConsent($pdo,$shift,$inc,$cands[0],$inc['need_specialist'],$inc['npc_nick'],null,$gm);
+                }
+            }
+            // Drogová akce: kriminalisté si žádají zásahovku a pořádkovou
+            // na zajištění okolí (každou jednu, s potvrzením hráče).
+            if ($inc['type']==='drugs' && $inc['status']==='onscene') {
+                foreach (['zasahovka','poradkova'] as $needType) {
+                    $has=false; foreach($assigned as $u) if ($u['type']===$needType) $has=true;
+                    if (!$has) {
+                        $cands=unitCandidates($pdo,(int)$shift['id'],$inc,[$needType],$gm,$needType);
+                        if ($cands) dispatchWithConsent($pdo,$shift,$inc,$cands[0],$needType,$inc['npc_nick'],null,$gm);
                     }
                 }
             }
@@ -881,6 +1172,7 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
         $byIncident=[];
         foreach($uq->fetchAll() as $u) $byIncident[(int)$u['incident_id']][]=$u;
         foreach($onsceneIncs as $inc){
+            if ($inc['type']==='alcohol_check') continue; // kontrola běží, dokud ji někdo neukončí
             $units=array_filter($byIncident[(int)$inc['id']]??[],
                 fn($u)=>!in_array($u['type'],['zzs','hzs'],true));
             if (!$units) continue;
@@ -925,9 +1217,67 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
     }
     return $shift;
 }
+// Výsledek lustrace na alkoholové kontrole: čistý/pokuta = další řidič
+// za pár minut; opilý řidič / hledaná osoba / kradené auto = zadržení
+// a automatická eskorta na nejbližší OOP, kontrola tím končí.
+function handleAlcoholCheckResult(PDO $pdo, array $shift, array $inc, string $result, float $gm): void {
+    $labels=['stolen'=>'VOZIDLO V PÁTRÁNÍ – kradené','wanted_person'=>'OSOBA V PÁTRÁNÍ',
+        'driving_ban'=>'ZÁKAZ ŘÍZENÍ','fine'=>'POKUTA – dopravní přestupek',
+        'drunk_driver'=>'OPILÝ ŘIDIČ – zadržen','clean'=>'Bez záznamu – čisté'];
+    radio($pdo,(int)$shift['id'],'Lustrace',($inc['plate']?:$inc['person']).': '.($labels[$result]??$result).'.',$gm);
+    $q=$pdo->prepare("SELECT * FROM pcr_units WHERE incident_id=? AND status='checkpoint' LIMIT 1");
+    $q->execute([$inc['id']]); $cu=$q->fetch();
+    if (in_array($result,['drunk_driver','wanted_person','stolen'],true)) {
+        $pts=$result==='drunk_driver'?200:220;
+        $pdo->prepare('UPDATE pcr_incidents SET status="resolved",checked=1,check_requested=0 WHERE id=?')->execute([$inc['id']]);
+        $pdo->prepare('UPDATE pcr_shifts SET score=score+?,resolved=resolved+1 WHERE id=?')->execute([$pts,$shift['id']]);
+        if ($inc['owner_id']) $pdo->prepare('UPDATE pcr_shift_players SET score=score+?,resolved=resolved+1 WHERE shift_id=? AND user_id=?')
+            ->execute([$pts,$shift['id'],$inc['owner_id']]);
+        radio($pdo,(int)$shift['id'],'Operační středisko',
+            'Alkoholová kontrola #'.$inc['id'].': řidič zadržen. +'.$pts.' bodů.',$gm);
+        if ($cu) {
+            $best=null;$bestD=1e9;
+            foreach (readCsv(__DIR__.'/../data/pcr_msk_stanice.csv') as $st) {
+                $d=distKm((float)$inc['lat'],(float)$inc['lng'],(float)$st['lat'],(float)$st['lng']);
+                if ($d<$bestD) { $bestD=$d; $best=$st; }
+            }
+            if ($best) {
+                $pdo->prepare('UPDATE pcr_units SET escort_to=? WHERE id=?')->execute([$best['nazev'],$cu['id']]);
+                radio($pdo,(int)$shift['id'],$cu['callsign'],'Zadrženou osobu vezeme na '.$best['nazev'].'.',$gm);
+                moveUnit($pdo,$cu,(float)$best['lat'],(float)$best['lng'],$gm,'escort',(int)$inc['id'],$shift['weather'] ?? 'clear',false);
+            }
+        }
+        return;
+    }
+    if ($result==='fine' || $result==='driving_ban') {
+        $pdo->prepare('UPDATE pcr_shifts SET score=score+40 WHERE id=?')->execute([$shift['id']]);
+        if ($inc['owner_id']) $pdo->prepare('UPDATE pcr_shift_players SET score=score+40 WHERE shift_id=? AND user_id=?')
+            ->execute([$shift['id'],$inc['owner_id']]);
+    }
+    // Další řidič za pár herních minut.
+    $pdo->prepare('UPDATE pcr_incidents SET checked=0,check_requested=0,plate=NULL,person=NULL,check_result=NULL,next_event_min=? WHERE id=?')
+        ->execute([$gm+mt_rand(4,10),$inc['id']]);
+}
+function catalogOpts(string $type): array {
+    foreach (incidentCatalog() as $row) if ($row[0]===$type) return $row[11]??[];
+    return [];
+}
 function resolveIncident(PDO $pdo, array $shift, array $inc, float $gm): void {
     $pdo->prepare('UPDATE pcr_incidents SET status="resolved",search_active=0,backup_requested=0,check_requested=0 WHERE id=?')->execute([$inc['id']]);
     $pts=(int)$inc['points'];
+    if ($inc['type']==='drugs') {
+        if (($inc['outcome']??'')==='fail') {
+            $pts=80;
+            radio($pdo,(int)$shift['id'],'Kriminalisté','Tip na drogy u události #'.$inc['id'].' nevyšel, na místě se nic nenašlo.',$gm);
+        } elseif (($inc['outcome']??'')==='big') {
+            $pts+=300;
+            radio($pdo,(int)$shift['id'],'Kriminalisté','U události #'.$inc['id'].' zajištěno větší množství drog a peněz. Bonus +300 bodů.',$gm);
+        } else {
+            radio($pdo,(int)$shift['id'],'Kriminalisté','Drogová akce #'.$inc['id'].' dokončena, zajištěny drogy a zadržené osoby.',$gm);
+        }
+    }
+    if ($inc['type']==='lost_wallet')
+        radio($pdo,(int)$shift['id'],'Operační středisko','Peněženka a doklady z události #'.$inc['id'].' předány majiteli.',$gm);
     $pdo->prepare('UPDATE pcr_shifts SET score=score+?,resolved=resolved+1 WHERE id=?')->execute([$pts,$shift['id']]);
     if ($inc['owner_id']) $pdo->prepare('UPDATE pcr_shift_players SET score=score+?,resolved=resolved+1 WHERE shift_id=? AND user_id=?')
         ->execute([$pts,$shift['id'],$inc['owner_id']]);
@@ -937,8 +1287,10 @@ function resolveIncident(PDO $pdo, array $shift, array $inc, float $gm): void {
     // Eskorta automaticky: když hlídka na místě zadržela osobu, sama ji
     // odveze na nejbližší OOP a vrátí se – hráč nic nemačká, žádná
     // tlačítka na místě, hlídky mají vlastní vůli.
-    $detained=in_array($inc['type'],['wanted','violence','fight','burglary','armed'],true)
-        || ($inc['checked'] && in_array($inc['check_result'],['wanted_person','stolen'],true));
+    $opts=catalogOpts((string)$inc['type']);
+    $detained=!empty($opts['detained'])
+        || ($inc['checked'] && in_array($inc['check_result'],['wanted_person','stolen','drunk_driver'],true));
+    if ($inc['type']==='drugs' && ($inc['outcome']??'')==='fail') $detained=false;
     $escortUnit=null;
     if ($detained) {
         foreach ($units as $u)
@@ -984,7 +1336,8 @@ function registryReport(array $i, string $subject, string $result): array {
         $rows=[$neg('ROB'),
             $result==='wanted_person' ? $hit('PATROS','wanted_person') : $neg('PATROS'),
             $result==='driving_ban' ? $hit('DRIVERS','driving_ban')
-                : ($result==='fine' ? $hit('DRIVERS','fine') : $neg('DRIVERS')),
+                : ($result==='drunk_driver' ? $hit('DRIVERS','drunk_driver')
+                : ($result==='fine' ? $hit('DRIVERS','fine') : $neg('DRIVERS'))),
             $neg('CIS')];
         if ($result==='stolen') $rows[1]=$hit('PATROS','wanted_person');
         return $rows;
@@ -994,6 +1347,7 @@ function registryReport(array $i, string $subject, string $result): array {
         $result==='stolen' ? $hit('VEHICLES','stolen') : $neg('VEHICLES')];
     if ($result==='wanted_person') $rows[]=$hit('PATROS','wanted_person');
     if ($result==='driving_ban') $rows[]=$hit('DRIVERS','driving_ban');
+    if ($result==='drunk_driver') $rows[]=$hit('DRIVERS','drunk_driver');
     if ($result==='fine') $rows[]=$hit('DRIVERS','fine');
     return $rows;
 }
@@ -1081,13 +1435,14 @@ if ($action==='create_shift') {
     $weather=in_array($b['weather']??'',['clear','rain','storm','snow','ice','fog'],true)?$b['weather']:'clear';
     $district=in_array($b['district']??'',DISTRICTS,true)?$b['district']:'Ostrava';
     $startHour=max(0,min(23,(int)($b['start_hour']??8)));
+    $startDow=max(1,min(7,(int)($b['start_dow']??5))); // výchozí pátek (alkoholové kontroly)
     do { $code=strtoupper(substr(bin2hex(random_bytes(4)),0,6));
          $s=$pdo->prepare('SELECT COUNT(*) FROM pcr_shifts WHERE invite_code=?'); $s->execute([$code]); } while($s->fetchColumn());
     $gm=$startHour*60;
     // Rychlost 1 = 1 herní minuta za 3 reálné sekundy (20×), aby dojezdy
     // po silnicích vypadaly přirozeně; hráč si může zrychlit v UI.
-    $pdo->prepare('INSERT INTO pcr_shifts(host_id,invite_code,season,weather_mode,weather,game_min,speed,next_incident_min) VALUES(?,?,?,?,?,?,1,?)')
-        ->execute([$u['id'],$code,$season,$wmode,$weather,$gm,$gm+1]);
+    $pdo->prepare('INSERT INTO pcr_shifts(host_id,invite_code,season,weather_mode,weather,game_min,speed,next_incident_min,start_dow) VALUES(?,?,?,?,?,?,1,?,?)')
+        ->execute([$u['id'],$code,$season,$wmode,$weather,$gm,$gm+1,$startDow]);
     $id=(int)$pdo->lastInsertId();
     $pdo->prepare('INSERT INTO pcr_shift_players(shift_id,user_id,district,is_host) VALUES(?,?,?,1)')->execute([$id,$u['id'],$district]);
     seedUnits($pdo,$id,(float)$gm);
@@ -1121,7 +1476,7 @@ $player=requirePlayer($pdo,$shiftId,(int)$u['id']);
 $shift=tickShift($pdo,$shift); $gm=(float)$shift['game_min'];
 if ($action==='state') {
     $q=function(string $sql) use($pdo,$shiftId){$s=$pdo->prepare($sql);$s->execute([$shiftId]);return $s->fetchAll();};
-    $incidents=$q('SELECT id,type,title,description,city,district,lat,lng,priority,status,plate,person,witness,car_color,car_model,checked,check_requested,check_requested_by,backup_requested,backup_requested_by,media_state,search_active,target_known,last_seen_lat,last_seen_lng FROM pcr_incidents WHERE shift_id=? AND status IN ("incoming","accepted","dispatched","onscene") ORDER BY priority,created_min');
+    $incidents=$q('SELECT id,type,title,description,title_en,description_en,detail_json,city,district,lat,lng,priority,status,plate,person,witness,car_color,car_model,checked,check_requested,check_requested_by,backup_requested,backup_requested_by,media_state,search_active,target_known,last_seen_lat,last_seen_lng FROM pcr_incidents WHERE shift_id=? AND status IN ("incoming","accepted","dispatched","onscene") ORDER BY priority,created_min');
     foreach($incidents as &$i){
         // Skrytý cíl pátrání se klientovi nikdy neposílá, jen poslední zahlédnutí.
         foreach (['lat','lng','last_seen_lat','last_seen_lng'] as $f)
@@ -1143,7 +1498,16 @@ if ($action==='state') {
       'units'=>$units,
       'incidents'=>$incidents,
       'radio'=>array_reverse($q('SELECT * FROM pcr_radio WHERE shift_id=? ORDER BY id DESC LIMIT 40')),
-      'chat'=>array_reverse($q('SELECT * FROM pcr_chat WHERE shift_id=? ORDER BY id DESC LIMIT 30'))]);
+      'chat'=>array_reverse($q('SELECT * FROM pcr_chat WHERE shift_id=? ORDER BY id DESC LIMIT 30')),
+      'support_requests'=>array_map(function($r){$r['detail_json']=null;return $r;},
+        (function() use($pdo,$shiftId,$u){$s=$pdo->prepare(
+          "SELECT r.id,r.incident_id,r.unit_id,r.kind,r.from_nick,r.from_district,r.created_min,
+                  i.title,i.title_en,i.city,i.priority,u.callsign,u.type AS unit_type,u.district AS unit_district
+           FROM pcr_support_requests r
+           JOIN pcr_incidents i ON i.id=r.incident_id
+           JOIN pcr_units u ON u.id=r.unit_id
+           WHERE r.shift_id=? AND r.to_user_id=? AND r.status='pending' ORDER BY r.id");
+          $s->execute([$shiftId,$u['id']]);return $s->fetchAll();})())]);
 }
 checkCsrf($b);
 $incidentId=(int)($b['incident_id']??0);
@@ -1164,9 +1528,17 @@ if ($action==='dispatch') { $i=$getIncident(); $unitId=(int)($b['unit_id']??0);
     if(!$unit) out(['ok'=>false,'error'=>'unit_not_found'],404);
     // Hlídka na místě / prohledávající u téže události jde vždy znovu
     // vyslat (pátrání), nikdy nezůstane zaseknutá bez ovládání.
+    $recallFromCheckpoint=false;
+    if (in_array($unit['status'],['checkpoint','onscene'],true)
+        && (int)($unit['incident_id']??0)!==$incidentId && !empty($unit['incident_id'])) {
+        $cq=$pdo->prepare('SELECT type FROM pcr_incidents WHERE id=?'); $cq->execute([$unit['incident_id']]);
+        $recallFromCheckpoint=in_array($cq->fetchColumn(),['alcohol_check','road_check'],true);
+    }
     if($unit['status']==='enroute'
-       || (in_array($unit['status'],['onscene','searching'],true) && (int)($unit['incident_id']??0)!==$incidentId))
+       || (in_array($unit['status'],['onscene','searching','checkpoint'],true)
+           && (int)($unit['incident_id']??0)!==$incidentId && !$recallFromCheckpoint))
         out(['ok'=>false,'error'=>'unit_busy'],409);
+    if ($recallFromCheckpoint) closeCheckpointIfAny($pdo,$unit,$gm);
     $tlat=($i['search_active'] && $i['last_seen_lat']!==null)?(float)$i['last_seen_lat']:(float)$i['lat'];
     $tlng=($i['search_active'] && $i['last_seen_lng']!==null)?(float)$i['last_seen_lng']:(float)$i['lng'];
     $res=moveUnit($pdo,$unit,$tlat,$tlng,$gm,'enroute',$incidentId,$shift['weather'],true);
@@ -1209,39 +1581,34 @@ if ($action==='check') { $i=$getIncident(); $query=strtoupper(trim((string)($b['
         out(['ok'=>true,'result'=>'no_match','subject'=>$guessSubject,'subject_label'=>$query,
              'registries'=>registryReport($i,$guessSubject,'clean')]); }
     $result=$i['check_result']?:'clean';
+    $labels=['stolen'=>'VOZIDLO V PÁTRÁNÍ – kradené','wanted_person'=>'OSOBA V PÁTRÁNÍ','driving_ban'=>'ZÁKAZ ŘÍZENÍ','fine'=>'POKUTA – dopravní přestupek','drunk_driver'=>'OPILÝ ŘIDIČ – zadržen','clean'=>'Bez záznamu – čisté'];
+    if ($i['type']==='alcohol_check') {
+        handleAlcoholCheckResult($pdo,$shift,$i,$result,$gm);
+        out(['ok'=>true,'result'=>$result,'label'=>$labels[$result],'subject'=>$subject,
+             'subject_label'=>$subjectLabel,'registries'=>registryReport($i,$subject,$result)]);
+    }
     $pdo->prepare('UPDATE pcr_incidents SET checked=1,check_requested=0 WHERE id=?')->execute([$incidentId]);
-    $labels=['stolen'=>'VOZIDLO V PÁTRÁNÍ – kradené','wanted_person'=>'OSOBA V PÁTRÁNÍ','driving_ban'=>'ZÁKAZ ŘÍZENÍ','fine'=>'POKUTA – dopravní přestupek','clean'=>'Bez záznamu – čisté'];
     radio($pdo,$shiftId,'Lustrace',($i['plate']?:$i['person']?:$query).': '.$labels[$result].'.',$gm);
+    if ($i['type']==='lost_wallet')
+        radio($pdo,$shiftId,$u['nick'],'Majitel peněženky z události #'.$incidentId.' lustrován, doklady se předají majiteli.',$gm);
     if($result!=='clean'){ $pdo->prepare('UPDATE pcr_shift_players SET score=score+40 WHERE shift_id=? AND user_id=?')->execute([$shiftId,$u['id']]);
         $pdo->prepare('UPDATE pcr_shifts SET score=score+40 WHERE id=?')->execute([$shiftId]); }
     out(['ok'=>true,'result'=>$result,'label'=>$labels[$result],'subject'=>$subject,
          'subject_label'=>$subjectLabel,'registries'=>registryReport($i,$subject,$result)]); }
 if ($action==='backup_send') { $i=$getIncident();
-    // Jedno kliknutí v bočním okně: nejbližší volná hlídka (nejdřív
-    // z okresu události, pak odkudkoli) jede na posily, žádost mizí.
-    $tlat=($i['search_active'] && $i['last_seen_lat']!==null)?(float)$i['last_seen_lat']:(float)$i['lat'];
-    $tlng=($i['search_active'] && $i['last_seen_lng']!==null)?(float)$i['last_seen_lng']:(float)$i['lng'];
-    $s=$pdo->prepare('SELECT * FROM pcr_units WHERE shift_id=?'); $s->execute([$shiftId]);
-    $best=null;$bestScore=1e9;
-    foreach($s->fetchAll() as $unit){
-        if (!in_array($unit['type'],['oop','dopravka'],true)) continue;
-        if (!in_array($unit['status'],['patrol','idle','returning'],true)) continue;
-        if (!empty($unit['pend_lat']) && ($unit['pend_status']??'')!=='patrol') continue;
-        if ((int)($unit['incident_id']??0)===(int)$incidentId) continue;
-        [$ulat,$ulng]=unitPos($unit,$gm);
-        $d=distKm($ulat,$ulng,$tlat,$tlng) + ($unit['district']===$i['district'] ? 0 : 25);
-        if ($d<$bestScore){$bestScore=$d;$best=$unit;}
-    }
+    // Jedno kliknutí v bočním okně: jedna nejbližší volná hlídka.
+    // Z okresu jiného lidského hráče jede až po jeho potvrzení.
+    $cands=unitCandidates($pdo,$shiftId,$i,['oop','dopravka'],$gm,'posily');
+    $best=$cands[0]??null;
     if (!$best) out(['ok'=>true,'busy'=>true,
         'message'=>'Žádná volná hlídka k dispozici, žádost o posily zůstává v okně.']);
-    $res=moveUnit($pdo,$best,$tlat,$tlng,$gm,'enroute',$incidentId,$shift['weather'],true);
-    $pdo->prepare('UPDATE pcr_incidents SET backup_requested=0,status=IF(status="incoming","dispatched",status) WHERE id=?')
-        ->execute([$incidentId]);
-    $msg='Posily k události #'.$incidentId.': vysílám '.$best['callsign']
-        .($res?' (po silnici '.number_format($res['km'],1,',',' ').' km, dojezd cca '.max(1,(int)round($res['eta_min'])).' min).'
-              :', čeká na trasu po silnicích.');
-    radio($pdo,$shiftId,$u['nick'],$msg,$gm);
-    out(['ok'=>true,'busy'=>false,'unit'=>$best['callsign'],'message'=>$msg]); }
+    $r=dispatchWithConsent($pdo,$shift,$i,$best,'posily',$u['nick'],(int)$u['id'],$gm);
+    if ($r==='sent')
+        $pdo->prepare('UPDATE pcr_incidents SET backup_requested=0 WHERE id=?')->execute([$incidentId]);
+    $msg=$r==='pending'
+        ? 'Žádost o '.$best['callsign'].' čeká na potvrzení kolegy z okresu '.$best['district'].'.'
+        : 'Posily k události #'.$incidentId.': vysílám '.$best['callsign'].'.';
+    out(['ok'=>true,'busy'=>$r!=='sent','pending'=>$r==='pending','unit'=>$best['callsign'],'message'=>$msg]); }
 if ($action==='search_declare') { $i=$getIncident();
     if(!$i['checked']) out(['ok'=>false,'error'=>'check_first'],422);
     // Cíl je statický a skrytý kousek od místa události, dokud ho
@@ -1275,31 +1642,55 @@ if ($action==='npc_support') { $i=$getIncident();
     $kind=in_array($b['kind']??'',['posily','zasahovka','psovod','kriminaliste','poradkova'],true)?$b['kind']:'posily';
     $types=$kind==='posily'?['oop','dopravka']:[$kind];
     $labels=['posily'=>'posily','zasahovka'=>'zásahovku','psovod'=>'psovoda','kriminaliste'=>'kriminalisty','poradkova'=>'pořádkovou jednotku'];
-    $tlat=($i['search_active'] && $i['last_seen_lat']!==null)?(float)$i['last_seen_lat']:(float)$i['lat'];
-    $tlng=($i['search_active'] && $i['last_seen_lng']!==null)?(float)$i['last_seen_lng']:(float)$i['lng'];
-    $s=$pdo->prepare('SELECT * FROM pcr_units WHERE shift_id=?'); $s->execute([$shiftId]);
-    $best=null;$bestD=1e9;
-    foreach($s->fetchAll() as $unit){
-        if (!in_array($unit['type'],$types,true)) continue;
-        if (!in_array($unit['status'],['patrol','idle','returning'],true)) continue;
-        if (!empty($unit['pend_lat']) && ($unit['pend_status']??'')!=='patrol') continue;
-        // Posily mají přijet odjinud, ne z hráčova okresu.
-        if ($kind==='posily' && $unit['district']===$player['district']) continue;
-        [$ulat,$ulng]=unitPos($unit,$gm); $d=distKm($ulat,$ulng,$tlat,$tlng);
-        if ($d<$bestD){$bestD=$d;$best=$unit;}
-    }
+    // Jedna nejbližší vhodná jednotka, nikdy všechny z kraje. Posily
+    // mají přijet odjinud; z okresu jiného hráče jen po jeho potvrzení.
+    $cands=unitCandidates($pdo,$shiftId,$i,$types,$gm,$kind);
+    if ($kind==='posily')
+        $cands=array_values(array_filter($cands,fn($x)=>$x['district']!==$player['district']));
+    $best=$cands[0]??null;
     $npc=npcNameFor($pdo,$shiftId,$best['district']??$i['district']);
     if (!$best) {
         $msg='Žádost o '.$labels[$kind].' k události #'.$incidentId.': jednotka je právě obsazená, jakmile se uvolní, pošlu ji.';
         radio($pdo,$shiftId,$npc,$msg,$gm);
         out(['ok'=>true,'busy'=>true,'message'=>$msg]);
     }
-    $res=moveUnit($pdo,$best,$tlat,$tlng,$gm,'enroute',$incidentId,$shift['weather'],true);
-    $msg='Rozumím, vysílám '.$best['callsign'].' na událost #'.$incidentId
+    $owner=humanOfDistrict($pdo,$shiftId,(string)$best['district']);
+    $requester=$owner && (int)$owner['user_id']!==(int)$u['id'] ? $u['nick'] : $npc;
+    $r=dispatchWithConsent($pdo,$shift,$i,$best,$kind,$requester,(int)$u['id'],$gm);
+    $msg=$r==='pending'
+        ? 'Žádost o '.$best['callsign'].' čeká na potvrzení hráče z okresu '.$best['district'].'. Bez potvrzení jednotka nevyjede.'
+        : 'Rozumím, vysílám '.$best['callsign'].' na událost #'.$incidentId.'.';
+    out(['ok'=>true,'busy'=>$r!=='sent','pending'=>$r==='pending','unit'=>$best['callsign'],'message'=>$msg]); }
+if ($action==='support_decide') {
+    $reqId=(int)($b['request_id']??0); $approve=!empty($b['approve']);
+    $s=$pdo->prepare("SELECT * FROM pcr_support_requests WHERE id=? AND shift_id=? AND to_user_id=? AND status='pending'");
+    $s->execute([$reqId,$shiftId,$u['id']]); $req=$s->fetch();
+    if (!$req) out(['ok'=>false,'error'=>'request_not_found'],404);
+    $iq=$pdo->prepare('SELECT * FROM pcr_incidents WHERE id=?'); $iq->execute([$req['incident_id']]); $inc=$iq->fetch();
+    $uq=$pdo->prepare('SELECT * FROM pcr_units WHERE id=?'); $uq->execute([$req['unit_id']]); $unit=$uq->fetch();
+    if (!$approve) {
+        $pdo->prepare("UPDATE pcr_support_requests SET status='rejected',decided_min=? WHERE id=?")->execute([$gm,$reqId]);
+        radio($pdo,$shiftId,$u['nick'],'Nepovoluji vyslat '.($unit['callsign']??'jednotku')
+            .' z mého okresu na událost #'.$req['incident_id'].', potřebuji ji tady.',$gm);
+        out(['ok'=>true,'approved'=>false]);
+    }
+    if (!$inc || !$unit || !in_array($unit['status'],['patrol','idle','returning','checkpoint'],true)
+        || in_array($inc['status'],['resolved','closed'],true)) {
+        $pdo->prepare("UPDATE pcr_support_requests SET status='expired',decided_min=? WHERE id=?")->execute([$gm,$reqId]);
+        out(['ok'=>true,'approved'=>false,'message'=>'Jednotka nebo událost už není k dispozici.']);
+    }
+    $pdo->prepare("UPDATE pcr_support_requests SET status='approved',decided_min=? WHERE id=?")->execute([$gm,$reqId]);
+    radio($pdo,$shiftId,$u['nick'],'Povoluji vyslat '.$unit['callsign'].' z mého okresu na událost #'.$inc['id'].'.',$gm);
+    closeCheckpointIfAny($pdo,$unit,$gm);
+    $tlat=($inc['search_active'] && $inc['last_seen_lat']!==null)?(float)$inc['last_seen_lat']:(float)$inc['lat'];
+    $tlng=($inc['search_active'] && $inc['last_seen_lng']!==null)?(float)$inc['last_seen_lng']:(float)$inc['lng'];
+    $res=moveUnit($pdo,$unit,$tlat,$tlng,$gm,'enroute',(int)$inc['id'],$shift['weather'],true);
+    $pdo->prepare('UPDATE pcr_incidents SET status=IF(status IN ("incoming","accepted"),"dispatched",status),backup_requested=0 WHERE id=?')
+        ->execute([$inc['id']]);
+    radio($pdo,$shiftId,$req['from_nick'],'Díky, vysílám '.$unit['callsign'].' na událost #'.$inc['id']
         .($res?' (po silnici '.number_format($res['km'],1,',',' ').' km, dojezd cca '.max(1,(int)round($res['eta_min'])).' min).'
-              :', čeká na trasu po silnicích.');
-    radio($pdo,$shiftId,$npc,$msg,$gm);
-    out(['ok'=>true,'busy'=>false,'unit'=>$best['callsign'],'message'=>$msg]); }
+              :', čeká na trasu po silnicích.'),$gm);
+    out(['ok'=>true,'approved'=>true,'unit'=>$unit['callsign']]); }
 if ($action==='transfer') { $i=$getIncident(); $to=(int)($b['to_user_id']??0);
     $s=$pdo->prepare('SELECT * FROM pcr_shift_players WHERE shift_id=? AND user_id=?');$s->execute([$shiftId,$to]);$tp=$s->fetch();
     if(!$tp) out(['ok'=>false,'error'=>'player_not_found'],404);

@@ -12,7 +12,7 @@ endShift:'Ukončit směnu',leave:'Odejít ze směny',score:'Skóre',resolved:'Vy
 checkQueue:'Žádosti o lustraci',searchActive:'Pátrání aktivní',searchHidden:'cíl je skrytý, čeká se na zahlédnutí svědkem nebo hlídkou',
 searchSeen:'poslední zahlédnutí je žlutý otazník na mapě',dispatchSearch:'Vyslat na pátrání',
 needBackup:'Potřebuji posily',needSwat:'Potřeba zásahovka',needDog:'Potřeba psovod',needDetectives:'Potřeba kriminalisté',needRiot:'Potřeba pořádková',
-searchArea:'Prohledávat okolí',returnBase:'Vrátit na základnu',backupQueue:'Žádosti o posily',sendBackup:'Poslat nejbližší hlídku',myDistrict:'tvůj okres',registryReport:'Výpis z registrů',negative:'negativní',noMatch:'bez záznamu / neshoduje se s událostí',
+searchArea:'Prohledávat okolí',returnBase:'Vrátit na základnu',backupQueue:'Žádosti o posily',sendBackup:'Poslat nejbližší hlídku',myDistrict:'tvůj okres',registryReport:'Výpis z registrů',negative:'negativní',noMatch:'bez záznamu / neshoduje se s událostí',supportQueue:'Žádosti o jednotku z tvého okresu',asksUnit:'žádá',fromYourDistrict:'z tvého okresu na událost',allow:'Povolit',reject:'Zamítnout',startDow:'Den v týdnu',ecallData:'Data z vozidla (eCall)',panicData:'Data tísňového tlačítka',airbags:'Airbagy',deployed:'vystřeleny',notDeployed:'nevystřeleny',occupants:'Osob ve vozidle',heading:'Směr jízdy',carType:'Typ auta',carColor:'Barva auta',severity:'Závažnost nárazu',exactLocation:'Přesná poloha',recommended:'Doporučené jednotky',accuracy:'Přesnost polohy',battery:'Baterie mobilu',
 tutorial:'<h2>Jak hrát</h2><ol><li>Příchozí hovor klikni a přijmi ho.</li><li>V detailu vyber volnou hlídku a vyšli ji. OOP hlídky jinak samy hlídkují po obvodu.</li><li>Když hlídka žádá lustraci, klikni Lustrace. U nehody s ujetím opiš SPZ z obrázku svědka.</li><li>Po kladné lustraci můžeš vyhlásit pátrání – cíl je skrytý, dokud ho svědek nebo hlídka nezahlédne, pak se ukáže na mapě. Žádosti o lustraci najdeš v okně bokem. Okresy bez hráče řídí NPC dispečeři, posily a specialisty si vyžádáš tlačítky v detailu.</li><li>Zásahovka je v kraji jen jedna, psovodi a kriminalisté jsou sdílení. Sanitku a hasiče vyžádáš tlačítkem, vyjedou z reálných základen.</li><li>V multiplayeru má každý svůj okres, události můžeš předávat kolegům. Směnu ukončíš kdykoliv, dostaneš report.</li></ol>'},
 en:{title:'Police Dispatch MSK',subtitle:'Police of the Czech Republic operations centre · Moravian-Silesian Region',help:'Help',logout:'Log out',
 intro:'You are a police operations officer for the Moravian-Silesian Region. Take calls, dispatch patrols, run person/vehicle checks, declare searches and cooperate with colleagues by district.',
@@ -27,7 +27,7 @@ endShift:'End shift',leave:'Leave shift',score:'Score',resolved:'Resolved',invit
 checkQueue:'Check requests',searchActive:'Search active',searchHidden:'target is hidden, waiting for a witness or patrol sighting',
 searchSeen:'last sighting is the yellow question mark on the map',dispatchSearch:'Dispatch to search',
 needBackup:'Need backup',needSwat:'Need SWAT',needDog:'Need dog handler',needDetectives:'Need detectives',needRiot:'Need riot unit',
-searchArea:'Search the area',returnBase:'Return to base',backupQueue:'Backup requests',sendBackup:'Send nearest patrol',myDistrict:'your district',registryReport:'Registry report',negative:'negative',noMatch:'no record / does not match the incident',
+searchArea:'Search the area',returnBase:'Return to base',backupQueue:'Backup requests',sendBackup:'Send nearest patrol',myDistrict:'your district',registryReport:'Registry report',negative:'negative',noMatch:'no record / does not match the incident',supportQueue:'Requests for a unit from your district',asksUnit:'requests',fromYourDistrict:'from your district for incident',allow:'Allow',reject:'Reject',startDow:'Day of week',ecallData:'Vehicle data (eCall)',panicData:'Panic button data',airbags:'Airbags',deployed:'deployed',notDeployed:'not deployed',occupants:'Occupants',heading:'Heading',carType:'Car type',carColor:'Car colour',severity:'Impact severity',exactLocation:'Exact location',recommended:'Recommended units',accuracy:'Location accuracy',battery:'Phone battery',
 tutorial:'<h2>How to play</h2><ol><li>Click an incoming call and accept it.</li><li>Dispatch a free patrol from the detail. OOP patrols otherwise patrol their area.</li><li>When a patrol asks for a check, click Check. For hit-and-run, copy the plate from the witness image.</li><li>After a positive check you can declare a search – the target stays hidden until a witness or patrol spots it, then it appears on the map. Check requests appear in the side window. Districts without a player are run by NPC dispatchers; request backup and specialists with the buttons in the detail.</li><li>There is only one SWAT team in the region; dog handlers and detectives are shared. Request ambulance/fire by button, they depart from real bases.</li><li>In multiplayer everyone owns a district and incidents can be transferred. End the shift anytime for a report.</li></ol>'}};
 let lang=localStorage.getItem('pcr-lang')||((navigator.language||'cs').startsWith('cs')||(navigator.language||'').startsWith('sk')?'cs':'en');
 let csrf='',user=null,shiftId=null,state=null,stateAt=0,selIncident=null,map=null,mapReady=false,lastRadio=0,lastCall=0,sound=localStorage.getItem('pcr-sound')!=='0';
@@ -35,7 +35,7 @@ let csrf='',user=null,shiftId=null,state=null,stateAt=0,selIncident=null,map=nul
 // lustrace), poll detail nepřekresluje – jinak by se nabídka každé 3 s zavřela
 // a výběr/fokus by se ztratil. Volby se navíc pamatují i mezi překresleními.
 let detailHold=false,detailChoice={incident:null,dispatch:'',transfer:'',check:''};
-let shiftBarSig='',unitFilterSig='',listSigs={},routeCache={},checkHold=false,checkValues={},lastCheckIds='',lastBackupIds='',districtOpen={};
+let shiftBarSig='',unitFilterSig='',listSigs={},routeCache={},checkHold=false,checkValues={},lastCheckIds='',lastBackupIds='',lastSupportIds='',districtOpen={};
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function t(k){return I[lang][k]||k}
@@ -198,7 +198,7 @@ function render(){if(!state)return;const s=state.shift;
    const rank=d=>d===state.me.district?0:(playerOf[d]&&playerOf[d].is_npc!=1?1:2);
    return rank(a)-rank(b)||a.localeCompare(b,'cs');});
   const incHtml=i=>`<div class="inc p${i.priority} ${selIncident==i.id?'sel':''}" onclick="selectIncident(${i.id})">
-   <b>#${i.id} ${esc(i.title)}</b> <span class="badge ${i.status==='incoming'?'red':''}">${esc(i.status)}</span>
+   <b>#${i.id} ${esc(lang==='en'&&i.title_en?i.title_en:i.title)}</b> <span class="badge ${i.status==='incoming'?'red':''}">${esc(i.status)}</span>
    <small>${esc(i.city)} · P${i.priority}${i.search_active==1?' · 🔎':''}${i.media_state==='pending'?' · 🎤':''}${i.backup_requested==1?' · 🆘':''}</small></div>`;
   $('#incidents').innerHTML=order.map(d=>{
    const list=byDistrict[d],pl=playerOf[d],isMine=d===state.me.district;
@@ -230,9 +230,27 @@ function render(){if(!state)return;const s=state.shift;
  if(playersSig!==listSigs.players){listSigs.players=playersSig;
  $('#players').innerHTML=(state.players||[]).map(p=>`<div class="unit"><span>${p.is_host==1?'👑 ':''}${p.is_npc==1?'🤖 ':''}${esc(p.nick)} · ${esc(p.district)}</span>
    <span>${p.score} ${state.me.is_host==1&&p.is_host!=1&&p.is_npc!=1?`<button class="small warn" onclick="kick(${p.user_id})">✕</button>`:''}</span></div>`).join('');}
- renderBackupQueue();renderCheckQueue();renderDetail();renderMap();}
-const statusNames={patrol:'hlídkuje',idle:'volná',enroute:'jede',onscene:'na místě',returning:'návrat',searching:'prohledává okolí',escort:'eskorta / převoz'};
+ renderSupportQueue();renderBackupQueue();renderCheckQueue();renderDetail();renderMap();}
+const statusNames={patrol:'hlídkuje',idle:'volná',enroute:'jede',onscene:'na místě',returning:'návrat',searching:'prohledává okolí',escort:'eskorta / převoz',checkpoint:'alkoholová kontrola'};
 function statusLabel(s){return lang==='cs'?(statusNames[s]||s):s}
+// Žádosti NPC / kolegů o jednotku z tvého okresu: bez tvého potvrzení
+// jednotka nevyjede. Výrazně v bočním okně nad posilami a lustracemi.
+function renderSupportQueue(){
+ const reqs=state.support_requests||[];
+ const ids=reqs.map(r=>r.id).join(',');
+ if(ids!==lastSupportIds){if(lastSupportIds&&reqs.some(r=>!lastSupportIds.split(',').includes(String(r.id))))callRing();lastSupportIds=ids;}
+ $('#supportPanel').classList.toggle('hidden',!reqs.length);
+ const sig=reqs.map(r=>r.id).join('|')+lang;
+ if(sig===listSigs.support)return; listSigs.support=sig;
+ const kindNames={cs:{oop:'hlídku',dopravka:'dopravku',poradkova:'pořádkovou jednotku',zasahovka:'zásahovku',psovod:'psovoda',kriminaliste:'kriminalisty',posily:'posily'},
+  en:{oop:'a patrol',dopravka:'traffic police',poradkova:'public-order unit',zasahovka:'SWAT',psovod:'a dog handler',kriminaliste:'detectives',posily:'backup'}};
+ $('#supportQueue').innerHTML=reqs.map(r=>`<div class="supportreq">
+  <b>🤝 ${esc(r.from_nick)} ${t('asksUnit')} ${esc(kindNames[lang][r.kind]||r.kind)} ${t('fromYourDistrict')} #${r.incident_id}</b>
+  <small>${esc(r.callsign)} · ${esc(lang==='en'&&r.title_en?r.title_en:r.title)} · ${esc(r.city)} · P${r.priority}</small>
+  <button class="small good" onclick="decideSupport(${r.id},1)">✅ ${t('allow')}</button>
+  <button class="small warn" onclick="decideSupport(${r.id},0)">✕ ${t('reject')}</button></div>`).join('');}
+window.decideSupport=async(id,approve)=>{const j=await api('support_decide',{shift_id:shiftId,request_id:id,approve});
+ if(j.message)alert(j.message);else if(!j.ok)alert(j.error);pollOnce();};
 // Žádosti hlídek o posily výrazně v bočním okně nad lustracemi, ať se
 // neztratí v rádiu. Jedno kliknutí pošle nejbližší volnou hlídku.
 function renderBackupQueue(){
@@ -243,7 +261,7 @@ function renderBackupQueue(){
  const sig=reqs.map(i=>i.id+':'+(i.backup_requested_by||'')).join('|')+lang;
  if(sig===listSigs.backup)return; listSigs.backup=sig;
  $('#backupQueue').innerHTML=reqs.map(i=>`<div class="backupreq">
-  <b>🆘 #${i.id} ${esc(i.title)}</b><small>${esc(i.backup_requested_by||'')} · ${esc(i.city)} · P${i.priority}</small>
+  <b>🆘 #${i.id} ${esc(lang==='en'&&i.title_en?i.title_en:i.title)}</b><small>${esc(i.backup_requested_by||'')} · ${esc(i.city)} · P${i.priority}</small>
   <button class="small good" onclick="sendBackup(${i.id})">${t('sendBackup')}</button></div>`).join('');}
 window.sendBackup=async id=>{const j=await api('backup_send',{shift_id:shiftId,incident_id:id});
  if(j.message&&j.busy)alert(j.message);else if(!j.ok)alert(j.error);pollOnce();};
@@ -257,7 +275,7 @@ function renderCheckQueue(){
  const sig=reqs.map(i=>i.id+':'+(checkValues[i.id]??'')).join('|');
  if(sig===listSigs.checks)return; listSigs.checks=sig;
  $('#checkQueue').innerHTML=reqs.map(i=>`<div class="checkreq">
-  <b>#${i.id} ${esc(i.title)}</b><small>${esc(i.check_requested_by||'')} · ${esc(i.city)}</small>
+  <b>#${i.id} ${esc(lang==='en'&&i.title_en?i.title_en:i.title)}</b><small>${esc(i.check_requested_by||'')} · ${esc(i.city)}</small>
   <div class="row"><input id="checkQ${i.id}" value="${esc(checkValues[i.id]??i.plate??i.person??'')}" placeholder="SPZ / jméno">
   <button class="small good" onclick="doCheck(${i.id},'checkQ${i.id}')">${t('check')}</button></div></div>`).join('');
  reqs.forEach(i=>{const el=$('#checkQ'+i.id);if(!el)return;
@@ -289,6 +307,26 @@ function distKm(a,b){const R=6371,dLat=(b[1]-a[1])*Math.PI/180,dLng=(b[0]-a[0])*
  return 2*R*Math.asin(Math.min(1,Math.sqrt(h)));}
 function fmtDist(km){if(km<1)return Math.round(km*1000)+' m';
  return km.toLocaleString(lang==='cs'?'cs-CZ':'en-GB',{minimumFractionDigits:1,maximumFractionDigits:1})+' km';}
+// Přehledný výpis eCall dat z auta / tísňového tlačítka v detailu.
+function detailDataHtml(i){
+ let d=null; try{d=JSON.parse(i.detail_json||'null')}catch(e){}
+ if(!d)return '';
+ const row=(k,v)=>`<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`;
+ if(d.kind==='ecall'){
+  const dirs=lang==='cs'?['sever','severovýchod','východ','jihovýchod','jih','jihozápad','západ','severozápad']
+                        :['north','north-east','east','south-east','south','south-west','west','north-west'];
+  const dir=dirs[Math.round((+d.heading||0)/45)%8];
+  return `<div class="ecall-box"><b>🚗 ${t('ecallData')}</b><table class="registry">
+   ${row(t('severity'),d.severity)}${row(t('airbags'),d.airbags?t('deployed'):t('notDeployed'))}
+   ${row(t('occupants'),d.occupants)}${row(t('exactLocation'),d.lat+', '+d.lng)}
+   ${row(t('heading'),d.heading+'° ('+dir+')')}${row(t('carType'),d.car_type)}
+   ${row(t('carColor'),d.car_color)}${row('SPZ',i.plate||'—')}
+   ${row(t('recommended'),(d.recommended||[]).join(', '))}</table></div>`;}
+ if(d.kind==='panic'){
+  return `<div class="ecall-box"><b>📱 ${t('panicData')}</b><table class="registry">
+   ${row(t('exactLocation'),d.lat+', '+d.lng)}${row(t('accuracy'),'±'+d.accuracy_m+' m')}
+   ${row(t('battery'),d.battery_pct+' %')}</table></div>`;}
+ return '';}
 function renderDetail(){const i=(state?.incidents||[]).find(x=>x.id==selIncident);
  if(!i){detailHold=false;$('#detail').innerHTML='—';return}
  // Hráč má otevřený seznam / píše lustraci: detail nech být, poll ho
@@ -301,14 +339,17 @@ function renderDetail(){const i=(state?.incidents||[]).find(x=>x.id==selIncident
   :[+i.lng,+i.lat];
  // Volné jednotky + hlídky u téhle události (na místě/prohledávající jdou
  // vždy znovu vyslat), seřazené od nejbližší se vzdáleností vzdušnou čarou.
- const free=(state.units||[]).filter(u=>(['patrol','idle','returning'].includes(u.status)
+ const checkpointIncIds=new Set((state.incidents||[]).filter(x=>['alcohol_check','road_check'].includes(x.type)).map(x=>x.id));
+ const free=(state.units||[]).filter(u=>(['patrol','idle','returning','checkpoint'].includes(u.status)
    &&(!u.pend_status||u.pend_status==='patrol'))
-   ||(['searching','onscene'].includes(u.status)&&u.incident_id==i.id))
+   ||(['searching','onscene'].includes(u.status)&&u.incident_id==i.id)
+   ||(u.status==='onscene'&&checkpointIncIds.has(u.incident_id)))
   .map(u=>({u,d:distKm(routeCoord(u._route,+u.move_start,+u.move_end,gm,[+u.lng,+u.lat]),target)}))
   .sort((a,b)=>a.d-b.d);
  const assigned=(state.units||[]).filter(u=>u.incident_id==i.id);
- $('#detail').innerHTML=`<b>#${i.id} ${esc(i.title)}</b> <span class="badge">P${i.priority}</span><span class="badge">${esc(i.status)}</span>
-  <p>${esc(i.description)}</p><p>📍 ${esc(i.city)} · ${esc(i.district)}</p>
+ $('#detail').innerHTML=`<b>#${i.id} ${esc(lang==='en'&&i.title_en?i.title_en:i.title)}</b> <span class="badge">P${i.priority}</span><span class="badge">${esc(i.status)}</span>
+  <p>${esc(lang==='en'&&i.description_en?i.description_en:i.description)}</p><p>📍 ${esc(i.city)} · ${esc(i.district)}</p>
+  ${detailDataHtml(i)}
   ${i.witness?`<p>👁️ ${esc(i.witness)}</p>${carSvg(i)}`:''}
   ${i.search_active==1?`<div class="search-banner">🔎 <b>${t('searchActive')}</b> – ${i.target_known==1?t('searchSeen'):t('searchHidden')}</div>`:''}
   ${assigned.length?assigned.map(u=>`<div class="assigned-unit"><span>🚓 ${esc(u.callsign)} <small>(${esc(statusLabel(u.status))})</small></span>
@@ -357,8 +398,8 @@ window.dispatchUnit=async id=>{detailHold=false;const j=await api('dispatch',{sh
 window.support=async(id,kind)=>{detailHold=false;const j=await api('support',{shift_id:shiftId,incident_id:id,kind});if(!j.ok)alert(j.error);pollOnce()};
 const registryNames={cs:{ROB:'ROB – registr obyvatel',PATROS:'PATROS – hledané osoby',DRIVERS:'Registr řidičů',CIS:'CIS – cizinecký informační systém',PATRMV:'PATRMV – hledaná vozidla',VEHICLES:'Registr vozidel'},
  en:{ROB:'ROB – population register',PATROS:'PATROS – wanted persons',DRIVERS:'Driver register',CIS:'CIS – foreign nationals system',PATRMV:'PATRMV – wanted vehicles',VEHICLES:'Vehicle register'}};
-const registryDetails={cs:{negative:'negativní',wanted_person:'OSOBA V PÁTRÁNÍ',stolen:'VOZIDLO V PÁTRÁNÍ – kradené',driving_ban:'ZÁKAZ ŘÍZENÍ',fine:'POKUTA – dopravní přestupek'},
- en:{negative:'negative',wanted_person:'WANTED PERSON',stolen:'WANTED VEHICLE – stolen',driving_ban:'DRIVING BAN',fine:'FINE – traffic offence'}};
+const registryDetails={cs:{negative:'negativní',wanted_person:'OSOBA V PÁTRÁNÍ',stolen:'VOZIDLO V PÁTRÁNÍ – kradené',driving_ban:'ZÁKAZ ŘÍZENÍ',fine:'POKUTA – dopravní přestupek',drunk_driver:'OPILÝ ŘIDIČ – zadržen'},
+ en:{negative:'negative',wanted_person:'WANTED PERSON',stolen:'WANTED VEHICLE – stolen',driving_ban:'DRIVING BAN',fine:'FINE – traffic offence',drunk_driver:'DRUNK DRIVER – detained'}};
 function showRegistryReport(id,j){
  const rows=(j.registries||[]).map(r=>`<tr class="${r.status==='hit'?'reg-hit':'reg-neg'}">
   <td>${r.status==='hit'?'🔴':'🟢'} ${esc(registryNames[lang][r.code]||r.code)}</td>
