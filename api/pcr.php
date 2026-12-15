@@ -607,6 +607,13 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
     // vyšlou nejbližší hlídku, lustrují, vyhlásí pátrání a jedou na
     // zahlédnutí. Hráčových událostí se nedotýkají.
     ensureNpcDispatchers($pdo,(int)$shift['id']);
+    $pdo->prepare('UPDATE pcr_incidents i
+        JOIN pcr_shift_players owner ON owner.shift_id=i.shift_id AND owner.user_id=i.owner_id AND owner.is_npc=0
+        JOIN pcr_shift_players npc ON npc.shift_id=i.shift_id AND npc.district=i.district AND npc.is_npc=1
+        SET i.owner_id=npc.user_id
+        WHERE i.shift_id=? AND owner.district<>i.district
+          AND i.status IN ("incoming","accepted","dispatched","onscene")')
+        ->execute([$shift['id']]);
     $nq=$pdo->prepare('SELECT i.*,u.nick AS npc_nick FROM pcr_incidents i
         JOIN pcr_shift_players p ON p.shift_id=i.shift_id AND p.user_id=i.owner_id AND p.is_npc=1
         JOIN pcr_users u ON u.id=p.user_id
@@ -899,18 +906,20 @@ $player=requirePlayer($pdo,$shiftId,(int)$u['id']);
 $shift=tickShift($pdo,$shift); $gm=(float)$shift['game_min'];
 if ($action==='state') {
     $q=function(string $sql) use($pdo,$shiftId){$s=$pdo->prepare($sql);$s->execute([$shiftId]);return $s->fetchAll();};
-    $incidents=$q('SELECT * FROM pcr_incidents WHERE shift_id=? AND status IN ("incoming","accepted","dispatched","onscene") ORDER BY priority,created_min');
+    $incidents=$q('SELECT id,type,title,description,city,district,lat,lng,priority,status,plate,person,witness,car_color,car_model,checked,check_requested,check_requested_by,media_state,search_active,target_known,last_seen_lat,last_seen_lng FROM pcr_incidents WHERE shift_id=? AND status IN ("incoming","accepted","dispatched","onscene") ORDER BY priority,created_min');
     foreach($incidents as &$i){
         // Skrytý cíl pátrání se klientovi nikdy neposílá, jen poslední zahlédnutí.
-        unset($i['check_result'],$i['target_lat'],$i['target_lng'],$i['target_route_json'],
-              $i['target_from_lat'],$i['target_from_lng'],$i['target_to_lat'],$i['target_to_lng']);
+        foreach (['lat','lng','last_seen_lat','last_seen_lng'] as $f)
+            if ($i[$f]!==null) $i[$f]=round((float)$i[$f],6);
     }
     unset($i);
     // Trasy jednotek se posílají jen při změně (klient si je pamatuje podle
     // move_start) – dřív šlo každé 3 s 65+ KB, teď poll chodí každou sekundu.
     $known=is_array($b['route_sigs']??null)?$b['route_sigs']:[];
-    $units=$q('SELECT id,type,callsign,district,home_name,lat,lng,from_lat,from_lng,to_lat,to_lng,move_start,move_end,status,incident_id,route_json,route_km,pend_lat FROM pcr_units WHERE shift_id=? ORDER BY type,callsign');
+    $units=$q('SELECT id,type,callsign,district,lat,lng,move_start,move_end,status,incident_id,route_json FROM pcr_units WHERE shift_id=? ORDER BY type,callsign');
     foreach($units as &$u){
+        $u['lat']=round((float)$u['lat'],6); $u['lng']=round((float)$u['lng'],6);
+        $u['move_start']=round((float)$u['move_start'],3); $u['move_end']=round((float)$u['move_end'],3);
         if (($known[(string)$u['id']]??null)===(string)$u['move_start']) unset($u['route_json']);
     }
     unset($u);
