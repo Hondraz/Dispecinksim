@@ -196,27 +196,30 @@ function fetchRoute(PDO $pdo, float $flat, float $flng, float $tlat, float $tlng
     return null;
 }
 // Pozice na trase podle uplynulého herního času (po délce trasy, ne přímkou).
-function routePos(array $pts, float $f): array {
+// Kumulativní délky segmentů se v rámci requestu cachují podle hashe trasy.
+function routePos(array $pts, float $f, ?string $cacheKey=null): array {
     $n = count($pts);
     if ($n === 0) return [0.0, 0.0];
     if ($f <= 0) return [(float)$pts[0][1], (float)$pts[0][0]];
     if ($f >= 1) return [(float)$pts[$n-1][1], (float)$pts[$n-1][0]];
-    $seg = []; $total = 0.0;
-    for ($i = 1; $i < $n; $i++) {
-        $d = distKm((float)$pts[$i-1][1], (float)$pts[$i-1][0], (float)$pts[$i][1], (float)$pts[$i][0]);
-        $seg[] = $d; $total += $d;
-    }
-    if ($total <= 0) return [(float)$pts[0][1], (float)$pts[0][0]];
-    $target = $f * $total; $acc = 0.0;
-    foreach ($seg as $i => $d) {
-        if ($acc + $d >= $target) {
-            $g = $d > 0 ? ($target - $acc) / $d : 0;
-            return [(float)$pts[$i][1] + ((float)$pts[$i+1][1] - (float)$pts[$i][1]) * $g,
-                    (float)$pts[$i][0] + ((float)$pts[$i+1][0] - (float)$pts[$i][0]) * $g];
+    $cum = $cacheKey !== null ? ($GLOBALS['routeCumCache'][$cacheKey] ?? null) : null;
+    if ($cum === null) {
+        $cum=[0.0]; $total=0.0;
+        for ($i = 1; $i < $n; $i++) {
+            $total += distKm((float)$pts[$i-1][1], (float)$pts[$i-1][0], (float)$pts[$i][1], (float)$pts[$i][0]);
+            $cum[]=$total;
         }
-        $acc += $d;
+        if ($cacheKey !== null) $GLOBALS['routeCumCache'][$cacheKey]=$cum;
     }
-    return [(float)$pts[$n-1][1], (float)$pts[$n-1][0]];
+    $total=$cum[$n-1];
+    if ($total <= 0) return [(float)$pts[0][1], (float)$pts[0][0]];
+    $target = $f * $total;
+    $lo=1; $hi=$n-1;
+    while ($lo<$hi) { $mid=intdiv($lo+$hi,2); if ($cum[$mid]<$target) $lo=$mid+1; else $hi=$mid; }
+    $i=$lo; $seg=$cum[$i]-$cum[$i-1];
+    $g=$seg>0 ? ($target-$cum[$i-1])/$seg : 0;
+    return [(float)$pts[$i-1][1] + ((float)$pts[$i][1] - (float)$pts[$i-1][1]) * $g,
+            (float)$pts[$i-1][0] + ((float)$pts[$i][0] - (float)$pts[$i-1][0]) * $g];
 }
 
 // ---------- seed jednotek ----------
@@ -364,8 +367,10 @@ function unitPos(array $u, float $gm): array {
     // Pohyb výhradně po uložené silniční trase. Bez trasy jednotka stojí
     // na místě (čeká na trasu), nikdy nejede přímkou.
     if (!empty($u['route_json'])) {
-        $pts=json_decode($u['route_json'],true);
-        if (is_array($pts) && count($pts)>=2) return routePos($pts,$f);
+        $key=md5($u['route_json']);
+        $pts=$GLOBALS['routePtsCache'][$key] ?? null;
+        if ($pts===null) { $pts=json_decode($u['route_json'],true); $GLOBALS['routePtsCache'][$key]=$pts; }
+        if (is_array($pts) && count($pts)>=2) return routePos($pts,$f,$key);
     }
     return [(float)$u['from_lat'],(float)$u['from_lng']];
 }
@@ -422,7 +427,7 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
     // Nové OSRM trasy hledá jen tick na pozadí (tick_all), nikdy poll ani
     // akce hráče – synchronní OSRM v requestu byla hlavní příčina pomalé
     // odezvy (~0,95 s na state). Hráčův výjezd má prioritu v moveUnit.
-    $GLOBALS['osrmBudget']=$background ? 6 : 0;
+    $GLOBALS['osrmBudget']=$background ? 3 : 0;
     $gameElapsed=$elapsed*(int)$shift['speed']/3;
     $gm=(float)$shift['game_min'] + $gameElapsed; // 1s reálně = speed/3 herních min
     // dynamické počasí občas
@@ -623,13 +628,15 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
     if ($npcIncs) {
         $uq=$pdo->prepare('SELECT * FROM pcr_units WHERE shift_id=?'); $uq->execute([$shift['id']]);
         $unitsNow=$uq->fetchAll();
-        $freeUnit=function(?string $district, array $types, float $lat, float $lng) use ($unitsNow,$gm) {
+        $unitPositions=[];
+        foreach($unitsNow as $u) $unitPositions[(int)$u['id']]=unitPos($u,$gm);
+        $freeUnit=function(?string $district, array $types, float $lat, float $lng) use ($unitsNow,$unitPositions) {
             $best=null;$bestD=1e9;
             foreach($unitsNow as $u){
                 if (!in_array($u['type'],$types,true)) continue;
                 if ($district!==null && $u['district']!==$district) continue;
                 if (!in_array($u['status'],['patrol','idle','returning'],true)) continue;
-                [$ulat,$ulng]=unitPos($u,$gm); $d=distKm($ulat,$ulng,$lat,$lng);
+                [$ulat,$ulng]=$unitPositions[(int)$u['id']]; $d=distKm($ulat,$ulng,$lat,$lng);
                 if ($d<$bestD){$bestD=$d;$best=$u;}
             }
             return $best;
