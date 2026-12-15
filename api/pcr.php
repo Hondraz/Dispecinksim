@@ -297,10 +297,13 @@ function spawnIncident(PDO $pdo, array $shift, bool $force=false): ?int {
     $district=districtForCity($city[0]);
     $fake = mt_rand(1,100)===1;
     // Hromadné akce (fotbal, koncert, demonstrace) jsou vzácné: ~1:200.
+    // Sezónní události (Vánoce, Silvestr, letní festivaly…) ~1:100.
     $types=incidentTypes($shift['season'],$shift['weather'],$hour);
-    $row = mt_rand(1,200)===1
+    $seasonal = mt_rand(1,100)===1;
+    $row = $seasonal ? ['seasonal',1,2,60,'poradkova',null,300]
+        : (mt_rand(1,200)===1
         ? array_values(array_filter($types,fn($r)=>$r[0]==='mass'))[0]
-        : pickWeighted(array_values(array_filter($types,fn($r)=>$r[0]!=='mass')));
+        : pickWeighted(array_values(array_filter($types,fn($r)=>$r[0]!=='mass'))));
     [$type,$w,$prio,$dur,$spec,$support,$points]=$row;
     $titles=['traffic'=>'Dopravní nehoda','hitrun'=>'Nehoda s ujetím','burglary'=>'Vloupání','noise'=>'Rušení nočního klidu',
       'fight'=>'Rvačka','wanted'=>'Hledaná osoba','violence'=>'Násilí / napadení','car_theft'=>'Krádež vozidla','drunk'=>'Opilá osoba',
@@ -311,6 +314,18 @@ function spawnIncident(PDO $pdo, array $shift, bool $force=false): ?int {
       'car_theft'=>'Majitel nenašel své vozidlo na parkovišti.','drunk'=>'Osoba leží na chodníku a nereaguje na oslovení.',
       'mass'=>'Fotbal / koncert / demonstrace, dav se přesouvá a hrozí potyčky. Pošli pořádkovou jednotku předem.','armed'=>'Hlášen muž se zbraní, lidé utíkají z místa.',
       'missing'=>'Rodina pohřešuje blízkou osobu, naposledy viděna v okolí.','fire_support'=>'Hlášen kouř a plameny, policie má zajistit okolí.'];
+    if ($type==='seasonal') {
+        $seasonTitles=['winter'=>$hour>=22||$hour<2?'Silvestrovské oslavy':'Vánoční trhy',
+            'summer'=>'Letní festival','spring'=>'Velikonoční jarmark','autumn'=>'Dušičky – zvýšený provoz u hřbitova'];
+        $seasonDescs=['winter'=>$hour>=22||$hour<2
+                ?'Oslavy, pyrotechnika a davy lidí v ulicích. Pošli pořádkovou jednotku předem.'
+                :'Vánoční trhy plné lidí, hrozí krádeže a potyčky. Pošli pořádkovou jednotku předem.',
+            'summer'=>'Letní festival, davy lidí a doprava v okolí. Pošli pořádkovou jednotku předem.',
+            'spring'=>'Velikonoční jarmark, zvýšený pohyb lidí a vozidel. Pošli pořádkovou jednotku předem.',
+            'autumn'=>'Dušičky, kolony u hřbitova a nervózní řidiči. Pošli pořádkovou jednotku předem.'];
+        $titles['seasonal']=$seasonTitles[$shift['season']]??'Sezónní akce';
+        $descs['seasonal']=$seasonDescs[$shift['season']]??'Sezónní akce s davem lidí.';
+    }
     if ($fake) { $type='fake'; $titles['fake']='Podezřelý hovor'; $descs['fake']='Volající mluví zmateně, směje se a nedokáže říct přesné místo. Možný prank call.'; $prio=4; $spec=null; $support=null; $points=50; }
     $plate=null;$person=null;$check=null;$witness=null;$color=null;$model=null;
     if (in_array($type,['hitrun','car_theft','traffic','wanted'],true)) {
@@ -332,7 +347,7 @@ function spawnIncident(PDO $pdo, array $shift, bool $force=false): ?int {
     $s->execute([$shift['id'],$district]); $owner=$s->fetchColumn();
     if (!$owner) { $s=$pdo->prepare('SELECT user_id FROM pcr_shift_players WHERE shift_id=? ORDER BY is_host DESC LIMIT 1'); $s->execute([$shift['id']]); $owner=$s->fetchColumn(); }
     // Média jen u opravdu velkých událostí, ne u běžných.
-    $media = ($type==='mass' && mt_rand(1,100)<=70)
+    $media = (($type==='mass'||$type==='seasonal') && mt_rand(1,100)<=70)
         || ($type==='armed' && mt_rand(1,100)<=50) ? 'pending' : 'none';
     $ins=$pdo->prepare('INSERT INTO pcr_incidents(shift_id,owner_id,district,type,title,description,city,lat,lng,priority,is_fake,plate,person,check_result,witness,car_color,car_model,need_specialist,need_support,media_state,created_min,resolve_after,points) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
     $ins->execute([$shift['id'],$owner?:null,$district,$type,$titles[$type],$descs[$type],$city[0],$lat,$lng,$prio,$fake?1:0,$plate,$person,$check,$witness,$color,$model,$spec,$support,$media,$gm,$dur,$points]);
@@ -568,6 +583,26 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
             }
         }
     }
+    // Náhodné silniční kontroly: volná dopravka občas sama zastaví auto.
+    // Vyjde z toho lustrace – nic, pokuta, nebo hledané vozidlo/osoba.
+    $dq=$pdo->prepare("SELECT * FROM pcr_units WHERE shift_id=? AND type='dopravka' AND status='idle'");
+    $dq->execute([$shift['id']]);
+    foreach($dq->fetchAll() as $du){
+        if (mt_rand(0,mt_getrandmax()-1)/mt_getrandmax() >= 1-exp(-max(0.0,$gameElapsed)/240.0)) continue;
+        $plate=randPlate();
+        $check=['clean','clean','clean','clean','clean','fine','fine','fine','stolen','wanted_person'][mt_rand(0,9)];
+        $oq=$pdo->prepare('SELECT user_id FROM pcr_shift_players WHERE shift_id=? AND district=? ORDER BY is_npc ASC,last_seen DESC LIMIT 1');
+        $oq->execute([$shift['id'],$du['district']]); $owner=$oq->fetchColumn()?:null;
+        $pdo->prepare('INSERT INTO pcr_incidents(shift_id,owner_id,district,type,title,description,city,lat,lng,priority,plate,check_result,check_requested,check_requested_by,status,created_min,onscene_min,resolve_after,points)
+            VALUES(?,?,?,?,?,?,?,?,?,4,?,?,1,?,"onscene",?,?,6,120)')
+            ->execute([$shift['id'],$owner,$du['district'],'road_check','Silniční kontrola',
+                'Dopravní hlídka zastavila vozidlo ke kontrole, řidič čeká na lustraci.',
+                $du['district'],(float)$du['lat'],(float)$du['lng'],$plate,$check,$du['callsign'],$gm,$gm]);
+        $rid=(int)$pdo->lastInsertId();
+        $pdo->prepare("UPDATE pcr_units SET status='onscene',incident_id=? WHERE id=?")->execute([$rid,$du['id']]);
+        radio($pdo,(int)$shift['id'],$du['callsign'],
+            'Silniční kontrola #'.$rid.': zastavili jsme vozidlo '.$plate.', žádám lustraci.',$gm,'call');
+    }
     // NPC dispečeři řeší události ve svých okresech sami: přijmou hovor,
     // vyšlou nejbližší hlídku, lustrují, vyhlásí pátrání a jedou na
     // zahlédnutí. Hráčových událostí se nedotýkají.
@@ -613,11 +648,11 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
             if ($inc['check_requested'] && !$inc['checked']
                 && $inc['onscene_min']!==null && $gm-(float)$inc['onscene_min']>2) {
                 $result=$inc['check_result']?:'clean';
-                $labels=['stolen'=>'VOZIDLO V PÁTRÁNÍ – kradené','wanted_person'=>'OSOBA V PÁTRÁNÍ','driving_ban'=>'ZÁKAZ ŘÍZENÍ','clean'=>'Bez záznamu – čisté'];
+                $labels=['stolen'=>'VOZIDLO V PÁTRÁNÍ – kradené','wanted_person'=>'OSOBA V PÁTRÁNÍ','driving_ban'=>'ZÁKAZ ŘÍZENÍ','fine'=>'POKUTA – dopravní přestupek','clean'=>'Bez záznamu – čisté'];
                 $pdo->prepare('UPDATE pcr_incidents SET checked=1,check_requested=0 WHERE id=?')->execute([$inc['id']]);
                 radio($pdo,(int)$shift['id'],'Lustrace',($inc['plate']?:$inc['person']).': '.$labels[$result].'.',$gm);
                 if ($result!=='clean' && !$inc['search_active']
-                    && in_array($inc['type'],['hitrun','wanted','car_theft'],true)) {
+                    && in_array($inc['type'],['hitrun','wanted','car_theft','road_check'],true)) {
                     $ang=deg2rad(mt_rand(0,359)); $km=mt_rand(8,30)/10;
                     $tlat=(float)$inc['lat']+$km*cos($ang)/111.0;
                     $tlng=(float)$inc['lng']+$km*sin($ang)/(111.0*cos(deg2rad((float)$inc['lat'])));
@@ -682,6 +717,7 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
             $units=array_filter($byIncident[(int)$inc['id']]??[],
                 fn($u)=>!in_array($u['type'],['zzs','hzs'],true));
             if (!$units) continue;
+            if ($inc['type']==='road_check' && !$inc['checked'] && $gm-(float)$inc['created_min']<20) continue;
             if ($inc['search_active']) {
                 $atTarget=false;
                 foreach($units as $u) if (distKm((float)$u['lat'],(float)$u['lng'],
@@ -944,7 +980,7 @@ if ($action==='check') { $i=$getIncident(); $query=strtoupper(trim((string)($b['
         out(['ok'=>true,'result'=>'no_match']); }
     $result=$i['check_result']?:'clean';
     $pdo->prepare('UPDATE pcr_incidents SET checked=1,check_requested=0 WHERE id=?')->execute([$incidentId]);
-    $labels=['stolen'=>'VOZIDLO V PÁTRÁNÍ – kradené','wanted_person'=>'OSOBA V PÁTRÁNÍ','driving_ban'=>'ZÁKAZ ŘÍZENÍ','clean'=>'Bez záznamu – čisté'];
+    $labels=['stolen'=>'VOZIDLO V PÁTRÁNÍ – kradené','wanted_person'=>'OSOBA V PÁTRÁNÍ','driving_ban'=>'ZÁKAZ ŘÍZENÍ','fine'=>'POKUTA – dopravní přestupek','clean'=>'Bez záznamu – čisté'];
     radio($pdo,$shiftId,'Lustrace',($i['plate']?:$i['person']?:$query).': '.$labels[$result].'.',$gm);
     if($result!=='clean'){ $pdo->prepare('UPDATE pcr_shift_players SET score=score+40 WHERE shift_id=? AND user_id=?')->execute([$shiftId,$u['id']]);
         $pdo->prepare('UPDATE pcr_shifts SET score=score+40 WHERE id=?')->execute([$shiftId]); }
