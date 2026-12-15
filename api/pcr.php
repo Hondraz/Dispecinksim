@@ -796,7 +796,7 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
                 radio($pdo,(int)$shift['id'],$u['callsign'],'Na místě posledního zahlédnutí u události #'.$u['incident_id'].' nikdo není. Prohledáváme okolí, čekáme na pokyny.',$gm);
                 continue;
             }
-            $arrStatus=($inc && $inc['type']==='alcohol_check') ? 'checkpoint' : 'onscene';
+            $arrStatus=($inc && $inc['type']==='alcohol_check' && $u['type']==='dopravka') ? 'checkpoint' : 'onscene';
             $pdo->prepare("UPDATE pcr_units SET lat=?,lng=?,status=? WHERE id=?")->execute([$lat,$lng,$arrStatus,$u['id']]);
             radio($pdo,(int)$shift['id'],$u['callsign'],
                 ($inc && $inc['search_active'] ? 'Máme hledanou osobu/vozidlo u události #' : 'Na místě události #').$u['incident_id'].'.',$gm);
@@ -820,7 +820,7 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
                 // Hlídka si u větší události občas sama vyžádá posily.
                 // Žádost svítí v bočním okně (ne jen v rádiu) a hráč ji
                 // vyřídí jedním kliknutím; NPC okres si ji vyřídí sám.
-                $aq=$pdo->prepare("SELECT COUNT(*) FROM pcr_units WHERE incident_id=? AND status IN ('enroute','onscene','searching')");
+                $aq=$pdo->prepare("SELECT COUNT(*) FROM pcr_units WHERE incident_id=? AND status IN ('enroute','onscene','searching','checkpoint')");
                 $aq->execute([$u['incident_id']]); $assignedCount=(int)$aq->fetchColumn();
                 if ($inc['backup_requested'] && $assignedCount>=2) {
                     $pdo->prepare('UPDATE pcr_incidents SET backup_requested=0 WHERE id=?')->execute([$u['incident_id']]);
@@ -1063,7 +1063,7 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
         foreach($npcIncs as $inc){
             $age=$gm-(float)$inc['created_min'];
             $assigned=array_filter($unitsNow,fn($u)=>(int)($u['incident_id']??0)===(int)$inc['id']
-                && in_array($u['status'],['enroute','onscene','searching'],true));
+                && in_array($u['status'],['enroute','onscene','searching','checkpoint'],true));
             if ($inc['is_fake'] && $age>3) {
                 $pdo->prepare('UPDATE pcr_incidents SET status="closed" WHERE id=?')->execute([$inc['id']]);
                 $pdo->prepare('UPDATE pcr_shifts SET score=score+50 WHERE id=?')->execute([$shift['id']]);
@@ -1102,6 +1102,7 @@ function tickShift(PDO $pdo, array $shift, bool $background=false): array {
                 }
                 continue;
             }
+            if ($inc['type']==='alcohol_check') continue; // kontrolu drží dopravka, NPC tam nikoho neposílá
             $tlat=($inc['search_active'] && $inc['last_seen_lat']!==null)?(float)$inc['last_seen_lat']:(float)$inc['lat'];
             $tlng=($inc['search_active'] && $inc['last_seen_lng']!==null)?(float)$inc['last_seen_lng']:(float)$inc['lng'];
             // Prohledávající hlídka: na zahlédnutí vyrazit, jinak prohledávat dál.
